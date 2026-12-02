@@ -814,6 +814,7 @@ PROMPT;
                 ],
             ]];
         }
+        $maxTokens = $structuredRetry ? max(4096, min(16384, (int) config('agent.synthesis.structured_retry_max_tokens', 16384))) : null;
         $response = app(ProviderDiagnostics::class)->measure($run, $researchContract === null ? 'provider.synthesis' : 'provider.post_research_resolution',
             fn () => $this->ai->chatWithHistory(
             $system,
@@ -832,20 +833,24 @@ PROMPT;
                     )] : [],
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]],
             ['temperature' => 0,
-                ...$structuredRetry ? ['max_tokens' => max(4096, min(16384, (int) config('agent.synthesis.structured_retry_max_tokens', 16384)))] : [],
+                ...$maxTokens === null ? [] : ['max_tokens' => $maxTokens],
                 ...is_string($model) && $model !== '' ? ['model' => $model] : [], 'tools' => [$submission],
                 'tool_choice' => ['type' => 'function', 'function' => ['name' => $submissionName]]],
         ), array_filter(['operation' => $researchContract !== null ? 'post_research_resolution' : ($followUpCorrection ? 'session_followup_answer_retry'
             : ($sessionFinal ? 'session_final_answer' : ($repairAttempt ? 'repair_draft' : 'structured_draft'))),
-            'attempt' => $structuredRetry ? 2 : 1, 'model' => $model, 'wait_for' => 'provider_response'], static fn ($value) => $value !== null), $parentSpanId);
+            'attempt' => $structuredRetry ? 2 : 1, 'model' => $model, 'wait_for' => 'provider_response',
+            'max_output_tokens' => $maxTokens,
+        ], static fn ($value) => $value !== null), $parentSpanId);
 
         if ($researchContract !== null) {
             $payload = $this->resolutionPayload($response);
             $schema = $submission['function']['parameters'];
             $validator = new \Opis\JsonSchema\Validator;
-            if (! $validator->validate(json_decode(json_encode($payload, JSON_THROW_ON_ERROR)),
-                json_decode(json_encode($schema, JSON_THROW_ON_ERROR)))->isValid()) {
-                throw new \UnexpectedValueException('Invalid post-research resolution schema.');
+            $validation = $validator->validate(json_decode(json_encode($payload, JSON_THROW_ON_ERROR)),
+                json_decode(json_encode($schema, JSON_THROW_ON_ERROR)));
+            if (($error = $validation->error()) !== null) {
+                throw new AgentAnswerSubmissionException('Invalid post-research resolution schema.', 'resolution_schema_mismatch',
+                    ['schema_keyword' => $error->keyword()]);
             }
         }
 
@@ -854,22 +859,25 @@ PROMPT;
 
     /** @return array{AiResponse, array} */
     public function proposePostResearchResolution(string $question, AgentExecutionContext $context, AgentLoopOutcome $outcome,
-        array $understanding, ?string $turnContext, AgentRun $run, array $contract): array
+        array $understanding, ?string $turnContext, AgentRun $run, array $contract, ?string $parentSpanId = null): array
     {
         $context = $this->responseContext($context, $understanding, $turnContext);
-        $response = $this->draft($question, $context, $outcome, $understanding, $turnContext, run: $run, researchContract: $contract);
+        $response = $this->draft($question, $context, $outcome, $understanding, $turnContext, run: $run,
+            parentSpanId: $parentSpanId, researchContract: $contract);
         $payload = $this->resolutionPayload($response);
         if ($payload['decision'] === 'answer') {
             if ($payload['actions'] !== [] || ($payload['answer']['completeness'] ?? null) !== 'complete'
                 || $payload['answer']['claims'] === [] || $payload['answer']['requires_selection']) {
-                throw new \UnexpectedValueException('Combined submission did not contain a complete cited draft.');
+                throw new AgentAnswerSubmissionException('Combined submission did not contain a complete cited draft.', 'resolution_answer_incomplete');
             }
             $payload['answer'] = $this->normalizeDraftSources($payload['answer'], $outcome);
-            if (! $this->grounding->validate($question, $outcome->evidence->jsonSerialize(), $payload['answer']['claims'])['valid']) {
-                throw new \UnexpectedValueException('Combined draft citations could not be bound.');
+            $grounding = $this->grounding->validate($question, $outcome->evidence->jsonSerialize(), $payload['answer']['claims']);
+            if (! $grounding['valid']) {
+                throw new AgentAnswerSubmissionException('Combined draft citations could not be bound.', 'resolution_citations_invalid',
+                    ['validation_code' => $grounding['reason']]);
             }
         } elseif ($payload['answer'] !== null || $payload['actions'] === []) {
-            throw new \UnexpectedValueException('Combined submission did not contain a research plan.');
+            throw new AgentAnswerSubmissionException('Combined submission did not contain a research plan.', 'resolution_plan_missing');
         }
 
         return [$response, $payload];
@@ -896,15 +904,11 @@ PROMPT;
     {
         $call = $response->toolCalls[0] ?? null;
         if (count($response->toolCalls) !== 1 || ($call['name'] ?? null) !== 'submit_agent_resolution') {
-            throw new \UnexpectedValueException('Expected one post-research resolution submission.');
+            throw new AgentAnswerSubmissionException('Expected one post-research resolution submission.', 'resolution_tool_call_invalid');
         }
         $arguments = $call['arguments'] ?? null;
-        $payload = is_string($arguments) ? json_decode($arguments, true, flags: JSON_THROW_ON_ERROR) : $arguments;
-        if (! is_array($payload)) {
-            throw new \UnexpectedValueException('Invalid post-research resolution arguments.');
-        }
 
-        return $payload;
+        return is_array($arguments) ? $arguments : $this->decodeSubmission($arguments, 'tool_arguments');
     }
 
     private function normalizeDraftSources(array $payload, AgentLoopOutcome $outcome): array
@@ -945,6 +949,7 @@ PROMPT;
             $span = $diagnostics->begin($run, 'synthesis.attempt', [
                 'operation' => $repairAttempt ? 'repair_draft' : 'structured_draft', 'attempt' => $attempt + 1,
             ]);
+            $timing = [];
             try {
                 $request = $recovery
                     ? fn () => $this->recoveryDraft($question, $context, $outcome, $understanding, $turnContext, $run, $span)
@@ -952,35 +957,57 @@ PROMPT;
                         claimBudget: $claimBudget, repairAttempt: $repairAttempt, structuredRetry: $attempt === 1, run: $run, parentSpanId: $span,
                         followUpCorrection: $followUpCorrection);
                 $remaining = $reserveRecovery ? app(AgentRunDeadline::class)->activeRemaining($context) : null;
+                $timing = $remaining === null ? [] : ['remaining_seconds' => round($remaining, 3)];
                 if ($remaining !== null && $remaining < 4) {
-                    throw new \UnexpectedValueException('Worker deadline leaves no time for a draft and evidence recovery.');
+                    throw new AgentAnswerSubmissionException('Worker deadline leaves no time for a draft and evidence recovery.',
+                        'worker_deadline_exhausted');
                 }
                 $response = $remaining === null ? $request()
                     : app(\App\Ai\AgentChatModelScope::class)->withinBudget($remaining - 3, $request);
                 $payload = $this->payload($response->toolCalls, $response->content);
-                if ($reserveRecovery && (! is_array($payload['claims'] ?? null)
-                    || ! in_array($payload['completeness'] ?? null, ['complete', 'partial', 'insufficient'], true)
-                    || ($payload['completeness'] === 'complete' && $payload['claims'] === []
-                        && ! ($payload['render_table'] ?? false) && ! ($payload['requires_selection'] ?? false)))) {
-                    throw new \UnexpectedValueException('Synthesizer did not return a usable answer submission.');
+                if ($reserveRecovery) {
+                    $this->validateDraftPayload($payload);
                 }
                 $payload = $this->normalizeDraftSources($payload, $outcome);
-                $diagnostics->end($run, $span);
+                $diagnostics->end($run, $span, $timing);
                 return [$response, $payload];
             } catch (\UnexpectedValueException|\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException $exception) {
                 $retry = $attempt === 0 && ($reserveRecovery || ! ($exception instanceof \Illuminate\Http\Client\RequestException));
-                $diagnostics->failure($run, $span, $exception, ['error_handled' => $retry]);
+                $diagnostics->failure($run, $span, $exception, [...$timing, 'error_handled' => $retry]);
                 if (! $retry) {
                     throw $exception;
                 }
                 Log::warning('agent.synthesis.submission_retry', ['run_id' => $context->runId,
                     'reason' => $exception instanceof \UnexpectedValueException ? 'invalid_submission' : 'provider_error']);
             } catch (\Throwable $exception) {
-                $diagnostics->failure($run, $span, $exception);
+                $diagnostics->failure($run, $span, $exception, $timing);
                 throw $exception;
             }
         }
         throw new \LogicException('Unreachable structured draft state.');
+    }
+
+    private function validateDraftPayload(array $payload): void
+    {
+        $claims = $payload['claims'] ?? null;
+        $completeness = $payload['completeness'] ?? null;
+        $validCompleteness = in_array($completeness, ['complete', 'partial', 'insufficient'], true);
+        $error = match (true) {
+            ! array_key_exists('claims', $payload) => 'claims_missing',
+            ! is_array($claims) => 'claims_not_array',
+            ! array_key_exists('completeness', $payload) => 'completeness_missing',
+            ! $validCompleteness => 'completeness_invalid',
+            $completeness === 'complete' && $claims === [] && ! ($payload['render_table'] ?? false)
+                && ! ($payload['requires_selection'] ?? false) => 'complete_without_claims',
+            default => null,
+        };
+        if ($error !== null) {
+            throw new AgentAnswerSubmissionException('Synthesizer did not return a usable answer submission.', $error, [
+                'claims_type' => array_key_exists('claims', $payload) ? gettype($claims) : 'missing',
+                'claim_count' => is_array($claims) ? count($claims) : null,
+                'completeness_state' => $validCompleteness ? $completeness : (array_key_exists('completeness', $payload) ? 'invalid' : 'missing'),
+            ]);
+        }
     }
 
     private function recoveryDraft(string $question, AgentExecutionContext $context, AgentLoopOutcome $outcome,
@@ -1019,7 +1046,8 @@ PROMPT;
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]],
             ['temperature' => 0, 'timeout' => 25, 'max_tokens' => 4096, 'response_format' => ['type' => 'json_object'],
                 ...$model === null ? [] : ['model' => $model]],
-        ), ['operation' => 'session_answer_json_recovery', 'attempt' => 2, 'model' => $model, 'wait_for' => 'provider_response'], $parentSpanId);
+        ), ['operation' => 'session_answer_json_recovery', 'attempt' => 2, 'model' => $model, 'wait_for' => 'provider_response',
+            'timeout_seconds' => 25, 'max_output_tokens' => 4096], $parentSpanId);
     }
 
     /** Repair claims inherit only server-owned source/task associations. */
@@ -1833,6 +1861,7 @@ PROMPT;
     /** @param list<array<string,mixed>> $toolCalls @return array<string,mixed> */
     private function payload(array $toolCalls, string $content): array
     {
+        $toolFailure = null;
         foreach ($toolCalls as $call) {
             if (($call['name'] ?? null) !== 'submit_agent_answer') {
                 continue;
@@ -1841,17 +1870,46 @@ PROMPT;
             if (is_array($arguments)) {
                 return $arguments;
             }
-            if (is_string($arguments)) {
-                $decoded = json_decode($arguments, true);
-                if (is_array($decoded)) {
-                    return $decoded;
-                }
+            try {
+                return $this->decodeSubmission($arguments, 'tool_arguments');
+            } catch (AgentAnswerSubmissionException $exception) {
+                $toolFailure ??= $exception;
             }
         }
 
-        $decoded = json_decode(trim(preg_replace('/^```(?:json)?|```$/m', '', $content) ?? $content), true);
+        $body = trim(preg_replace('/^```(?:json)?|```$/m', '', $content) ?? $content);
+        if ($body === '') {
+            throw $toolFailure ?? new AgentAnswerSubmissionException('Synthesizer did not return structured JSON.',
+                $toolCalls === [] ? 'empty_response' : 'unexpected_tool_call', ['submission_source' => 'content']);
+        }
+
+        try {
+            return $this->decodeSubmission($body, 'content');
+        } catch (AgentAnswerSubmissionException $exception) {
+            throw $toolFailure ?? $exception;
+        }
+    }
+
+    private function decodeSubmission(mixed $value, string $source): array
+    {
+        if (! is_string($value)) {
+            throw new AgentAnswerSubmissionException('Synthesizer did not return structured JSON.', 'invalid_submission_type',
+                ['submission_source' => $source, 'submission_actual_type' => gettype($value)]);
+        }
+        try {
+            $decoded = json_decode($value, true, flags: JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            $first = ltrim($value)[0] ?? '';
+            throw new AgentAnswerSubmissionException('Synthesizer did not return structured JSON.', 'invalid_json', [
+                'submission_source' => $source, 'submission_bytes' => strlen($value), 'json_error_code' => $exception->getCode(),
+                'submission_shape' => match ($first) {
+                    '{' => 'object_prefix', '[' => 'array_prefix', '' => 'empty', default => 'other',
+                },
+            ]);
+        }
         if (! is_array($decoded)) {
-            throw new \UnexpectedValueException('Synthesizer did not return structured JSON.');
+            throw new AgentAnswerSubmissionException('Synthesizer did not return structured JSON.', 'invalid_submission_type',
+                ['submission_source' => $source, 'submission_actual_type' => gettype($decoded), 'submission_bytes' => strlen($value)]);
         }
 
         return $decoded;

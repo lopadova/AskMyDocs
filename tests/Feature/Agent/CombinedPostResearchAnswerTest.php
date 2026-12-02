@@ -10,6 +10,7 @@ use App\Agent\Waves\AgentWaveExecutor;
 use App\Ai\AiManager;
 use App\Ai\AiResponse;
 use App\Contracts\AgentRunHandler;
+use App\Models\AgentDiagnosticSpan;
 use App\Models\AgentRun;
 use App\Models\Conversation;
 use App\Models\KnowledgeDocument;
@@ -152,6 +153,15 @@ final class CombinedPostResearchAnswerTest extends TestCase
         }
         $this->assertTrue($run->isTerminal(), json_encode([$calls, $run->status, $run->error_code]));
         $this->assertSame($expected, $calls);
+        if ($scenario === 'malformed') {
+            $provider = AgentDiagnosticSpan::query()->where('agent_run_id', $run->id)
+                ->where('phase', 'provider.post_research_resolution')->sole();
+            $attempt = AgentDiagnosticSpan::query()->findOrFail($provider->parent_span_id);
+            $this->assertSame('completed', $provider->status);
+            $this->assertSame('failed', $attempt->status);
+            $this->assertSame('resolution_schema_mismatch', $attempt->metadata_json['submission_error']);
+            $this->assertTrue($attempt->metadata_json['error_handled']);
+        }
         $response = $run->result_json['response'];
         if ($scenario === 'revoked') {
             $this->assertSame([], $response['citations']);

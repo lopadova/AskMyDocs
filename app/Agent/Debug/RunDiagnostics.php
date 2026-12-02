@@ -172,6 +172,8 @@ final class RunDiagnostics
             'planner_mode' => config('agent.planner.mode', 'classic'),
             'waves_enabled' => (bool) config('agent.waves.enabled', true),
             'combined_initial_planning' => (bool) config('agent.waves.combined_initial_planning', true),
+            'combined_post_research_answer' => (bool) config('agent.waves.combined_post_research_answer', false),
+            'batch_kb_source_reads' => (bool) config('agent.waves.batch_kb_source_reads', false),
             'wave_concurrency' => config('agent.waves.concurrency', 10),
             'wave_process_concurrency' => \App\Agent\Waves\AgentWaveExecutor::concurrency(),
             'wave_timeout_seconds' => config('agent.waves.timeout_seconds', 45),
@@ -199,8 +201,12 @@ final class RunDiagnostics
             'wait_reason', 'wait_for', 'child_run_id', 'research_flow_id', 'driver', 'concurrency', 'timeout_seconds',
             'error_class', 'error_kind', 'error_handled', 'attempt', 'job_id', 'queue_connection', 'queue_name',
             'queue_driver', 'retry_after_seconds', 'dispatch_recorded', 'lock_acquired', 'observed_status',
-            'reason', 'remaining_seconds', 'required_seconds'];
-        $keys[] = 'last_sequence';
+            'reason', 'remaining_seconds', 'required_seconds', 'last_sequence',
+            'finish_reason', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'max_output_tokens',
+            'response_content_bytes', 'response_tool_call_count',
+            'submission_error', 'submission_source', 'submission_actual_type', 'submission_bytes', 'submission_shape',
+            'json_error_code', 'claims_type', 'claim_count', 'completeness_state', 'schema_keyword', 'validation_code',
+            'provider_error', 'http_status', 'curl_errno'];
         $safe = $this->technicalValues(array_intersect_key($metadata, array_flip($keys)));
         if (isset($metadata['runtime']) && is_array($metadata['runtime'])) {
             // Rebuild from OUR allowlist; never accept a caller's arbitrary runtime array.
@@ -212,7 +218,8 @@ final class RunDiagnostics
         if (strlen(json_encode($safe, JSON_INVALID_UTF8_SUBSTITUTE)) > self::MAX_METADATA_BYTES) {
             unset($safe['runtime']);
             $priority = array_intersect_key($safe, array_flip(['error_class', 'error_kind', 'error_handled',
-                'operation', 'wait_for', 'wait_reason', 'child_run_id', 'research_flow_id', 'logical_index', 'iteration']));
+                'operation', 'wait_for', 'wait_reason', 'child_run_id', 'research_flow_id', 'logical_index', 'iteration',
+                'submission_error', 'json_error_code', 'finish_reason', 'provider_error', 'curl_errno']));
             $safe = [...$priority, ...$safe];
             while (strlen(json_encode([...$safe, '_truncated' => true], JSON_INVALID_UTF8_SUBSTITUTE)) > self::MAX_METADATA_BYTES) {
                 array_pop($safe);

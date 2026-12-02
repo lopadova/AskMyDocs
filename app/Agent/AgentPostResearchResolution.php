@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Agent;
 
 use App\Agent\Capabilities\AgentCapabilitySnapshot;
+use App\Agent\Debug\ProviderDiagnostics;
 use App\Agent\Evidence\AgentEvidenceEnvelope;
 use App\Agent\Planning\AgentPlan;
 use App\Agent\Planning\AgentPlanner;
 use App\Agent\Planning\AgentPlannerModeResolver;
+use App\Agent\Planning\AgentPlanValidationException;
 use App\Agent\Tools\AgentToolDefinition;
 use App\Ai\AgentChatModelScope;
 use App\Ai\AiResponse;
@@ -68,28 +70,42 @@ final readonly class AgentPostResearchResolution
 
         $readTools = array_filter($tools, static fn (AgentToolDefinition $tool): bool =>
             $tool->readOnly && ! ($tool->metadata['confirmation_required'] ?? false));
+        $diagnostics = app(ProviderDiagnostics::class);
+        $span = $diagnostics->begin($run, 'synthesis.attempt', [
+            'operation' => 'post_research_resolution', 'attempt' => 1,
+            'timeout_seconds' => (int) floor($timeout),
+        ]);
         try {
             $contract = $this->planner->postResearchContract($context, $readTools, $snapshot, $depth);
             [$response, $payload] = app(AgentChatModelScope::class)->withinBudget($timeout,
-                fn () => $this->answers->proposePostResearchResolution($question, $context, $outcome, $understanding, $turnContext, $run, $contract));
+                fn () => $this->answers->proposePostResearchResolution($question, $context, $outcome, $understanding, $turnContext, $run, $contract, $span));
             $plan = $this->planner->validatePostResearchPlan([
                 'decision' => $payload['decision'], 'actions' => $payload['actions'],
             ], $question, $context, $tools, $evidence, $completed, $intent);
             if (array_diff(array_column($plan->actions, 'tool'), array_keys($readTools)) !== []) {
-                throw new \UnexpectedValueException('Combined submission selected a tool outside the read-only catalog.');
+                throw new AgentAnswerSubmissionException('Combined submission selected a tool outside the read-only catalog.', 'resolution_tool_not_allowed');
             }
             if ($fingerprint !== $this->fingerprint($run, $evidence)) {
+                $diagnostics->end($run, $span, ['reason' => 'source_versions_changed']);
+
                 return null;
             }
             if ($plan->decision === 'answer') {
                 $this->saveDraft($run, $fingerprint, $response, $payload['answer']);
             }
+            $diagnostics->end($run, $span, ['reason' => $plan->decision === 'answer' ? 'draft_saved' : 'research_plan_accepted']);
 
             return $plan;
         } catch (\UnexpectedValueException|\JsonException|ConnectionException|RequestException|\Laravel\Ai\Exceptions\AiException $exception) {
+            $diagnostics->failure($run, $span, $exception, ['error_handled' => true,
+                ...$exception instanceof AgentPlanValidationException ? ['validation_code' => $exception->validationCode] : [],
+            ]);
             Log::debug('agent.post_research_resolution.fallback', ['run_id' => $run->run_id, 'error_type' => $exception::class]);
 
             return null;
+        } catch (\Throwable $exception) {
+            $diagnostics->failure($run, $span, $exception);
+            throw $exception;
         }
     }
 
