@@ -9,7 +9,7 @@ interface TransportConfig {
 }
 interface Subscription {
     scope: string; listeners: Set<(update: AgentUpdate) => void>; stopped: boolean;
-    controller: AbortController; echo?: Echo<'reverb'>; connected: boolean;
+    sequences: Map<string, number>; controller: AbortController; echo?: Echo<'reverb'>; connected: boolean;
 }
 let subscription: Subscription | null = null;
 const waiters = new Map<string, Set<() => void>>();
@@ -19,7 +19,7 @@ export function subscribeAgentActivity(userId: number, tenantId: string, listene
     const scope = JSON.stringify([userId, tenantId]);
     if (subscription?.scope !== scope) {
         stopSubscription();
-        const current: Subscription = { scope, listeners: new Set(), stopped: false, connected: false, controller: new AbortController() };
+        const current: Subscription = { scope, listeners: new Set(), sequences: new Map(), stopped: false, connected: false, controller: new AbortController() };
         subscription = current;
         void connect(current, tenantId);
     }
@@ -53,10 +53,19 @@ async function connect(current: Subscription, tenantId: string): Promise<void> {
         client.connection.bind('state_change', ({ current: state }: { current: string }) => {
             current.connected = state === 'connected';
             // Replay after reconnect as well as after individual notifications.
-            if (current.connected) for (const listener of current.listeners) listener({ run_id: '', sequence: 0, conversation_id: null });
+            if (current.connected) {
+                for (const listeners of waiters.values()) for (const wake of [...listeners]) wake();
+                for (const listener of current.listeners) listener({ run_id: '', sequence: 0, conversation_id: null });
+            }
         });
         current.echo.private(config.channel).listen('.agent.run.updated', (update: AgentUpdate) => {
             if (current.stopped || typeof update.run_id !== 'string' || !Number.isInteger(update.sequence)) return;
+            const previous = current.sequences.get(update.run_id) ?? 0;
+            if (update.sequence > previous) {
+                current.sequences.delete(update.run_id);
+                current.sequences.set(update.run_id, update.sequence);
+                if (current.sequences.size > 256) current.sequences.delete(current.sequences.keys().next().value!);
+            }
             for (const wake of waiters.get(update.run_id) ?? []) wake();
             for (const listener of current.listeners) listener(update);
         });
@@ -74,9 +83,14 @@ function stopSubscription(): void {
     for (const listeners of waiters.values()) for (const wake of [...listeners]) wake();
 }
 
-export function waitForAgentUpdate(runId: string, signal: AbortSignal): Promise<void> {
+export function waitForAgentUpdate(runId: string, signal: AbortSignal, afterSequence: number): Promise<void> {
     return new Promise((resolve) => {
-        if (signal.aborted) { resolve(); return; }
+        // An invalidation can arrive after the server read and before the
+        // client installs its waiter. Replay that sequence immediately.
+        if (signal.aborted || (subscription?.sequences.get(runId) ?? 0) > afterSequence) {
+            resolve();
+            return;
+        }
         const listeners = waiters.get(runId) ?? new Set<() => void>();
         const done = () => {
             clearTimeout(timer);

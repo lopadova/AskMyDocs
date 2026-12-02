@@ -70,7 +70,7 @@ it('renders research immediately and starts a second voice request after a parti
     expect(tasks).toHaveTextContent('Chi è il cliente?');
     expect(tasks).toHaveTextContent('Quali sono gli ordini?');
     expect(within(tasks).getAllByRole('listitem')[0]).toHaveTextContent('Ricerca nei documenti');
-    expect(await screen.findByTestId('agent-activity-bar')).toHaveAttribute('aria-busy', 'true');
+    expect(await screen.findByText('In corso')).toBeVisible();
     expect(driver.toolResults).toHaveLength(0);
     expect(voice.active).toBe(true);
     await act(async () => {
@@ -91,7 +91,7 @@ it('renders research immediately and starts a second voice request after a parti
     act(() => driver.emit({ type: 'agent.tool.call', call: { id: 'voice-call-2', name: 'askmydocs.chat_turn', base_revision: 2,
         arguments: { question: secondUser.content } } }));
     expect(await screen.findByText(secondUser.content)).toBeVisible();
-    expect(await screen.findByTestId('agent-activity-bar')).toHaveAttribute('aria-busy', 'true');
+    expect(await screen.findByText('In corso')).toBeVisible();
     expect(driver.toolResults).toHaveLength(1);
     await act(async () => {
         events.enqueue(sse({ ...plan, run_id: currentRun.run_id, sequence: 3, type: 'run.completed', data: {} }));

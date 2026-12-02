@@ -5,6 +5,9 @@ import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
 import { Badge } from '../../components/ui/badge';
 import { researchTasks, researchTaskCopy } from '../agent/research-tasks';
+import { progressiveCopy, progressiveFindings } from '../agent/progressive-findings';
+import type { MessageCitation } from './chat.api';
+import './agent-research-timeline.css';
 import { AgentResearchTasks } from './AgentResearchTasks';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../../components/ui/dialog';
 
@@ -16,6 +19,7 @@ export interface AgentActivityBarProps {
     onContinue: () => void;
     instanceId?: string;
     embedded?: boolean;
+    footerOnly?: boolean;
     /** Render the answer with the compact activity action in its footer. */
     children?: (activityInfo: ReactNode) => ReactNode;
 }
@@ -40,6 +44,7 @@ export function AgentActivityBar({
     onContinue,
     instanceId,
     embedded = false,
+    footerOnly = false,
     children,
 }: AgentActivityBarProps): ReactNode {
     const { t: translateInterface } = useUiTranslation();
@@ -140,17 +145,17 @@ export function AgentActivityBar({
     // answer exists, so details never disappear during the history handoff.
     const canCollapse = state === 'settled' && children !== undefined && events.length > 0;
     const runId = latest?.run_id ?? timelineId;
-    const compact = canCollapse && collapsedRunId === runId;
+    const compact = canCollapse && (footerOnly || collapsedRunId === runId);
     const isModalOpen = modalOpen || (compact && expanded);
     useEffect(() => {
         setCollapsedRunId(null);
-        if (!canCollapse) return;
+        if (!canCollapse || footerOnly) return;
         const timer = window.setTimeout(() => {
             restoreInfoFocus.current = barRef.current?.contains(document.activeElement) ?? false;
             setCollapsedRunId(runId);
         }, 200);
         return () => window.clearTimeout(timer);
-    }, [canCollapse, runId]);
+    }, [canCollapse, footerOnly, runId]);
 
     useEffect(() => {
         if (compact && restoreInfoFocus.current) {
@@ -441,7 +446,7 @@ export function AgentActivityBar({
                 if (!open) setExpanded(false);
             }}
         >
-            {children ? (
+            {!footerOnly && (children ? (
                 <div
                     ref={barRef}
                     className="agent-activity-collapse"
@@ -451,7 +456,7 @@ export function AgentActivityBar({
                 >
                     <div className="agent-activity-collapse-inner">{bar}</div>
                 </div>
-            ) : bar}
+            ) : bar)}
             {children?.(information)}
             <DialogContent
                 className="agent-activity-modal"
@@ -483,6 +488,138 @@ export function AgentActivityBar({
             </DialogContent>
         </Dialog>
     );
+}
+
+const inlineEventTypes = new Set([
+    'retrieval.started', 'retrieval.completed', 'retrieval.failed',
+    'research.planned', 'research.task', 'research.source_received', 'research.findings',
+    'tool.started', 'tool.completed', 'tool.failed', 'synthesis.started',
+]);
+
+export function hasInlineResearch(events: AgentRunEvent[]): boolean {
+    return events.some((event) => inlineEventTypes.has(event.type));
+}
+
+export function AgentResearchTimeline({ events, active, paused, answered, onOpenSource, onCancel, onContinue }: {
+    events: AgentRunEvent[];
+    active: boolean;
+    paused: boolean;
+    answered: boolean;
+    onOpenSource?: (citation: MessageCitation) => void;
+    onCancel?: () => void;
+    onContinue?: () => void;
+}): ReactNode {
+    const latest = events.at(-1);
+    const italian = latest?.locale.toLowerCase().startsWith('it') ?? false;
+    const locale = italian ? 'it' : 'en';
+    const title = italian ? 'Attività di ricerca' : 'Research activity';
+    const terminal = latest?.type;
+    const state: ActivityState = paused ? 'confirmation'
+        : terminal === 'run.failed' || terminal === 'run.cancelled' ? 'failed'
+            : terminal === 'run.completed' || terminal === 'run.partial' ? 'settled'
+                : active ? 'active' : answered ? 'settled' : 'disconnected';
+    const status = state === 'active' ? (italian ? 'In corso' : 'In progress')
+        : state === 'settled' && terminal === 'run.partial' ? (italian ? 'Risultato parziale' : 'Partial result')
+            : state === 'settled' ? (italian ? 'Completata' : 'Completed') : activityStage(latest, state, locale).title;
+    const tasks = researchTasks(events);
+    const findingCopy = progressiveCopy(locale, 'researching');
+    const findings = new Map(progressiveFindings(events).map((finding) => [finding.id, finding]));
+    const announced = new Set<string>();
+    const earlyExecutions = new Set(events.filter((event) => event.type === 'research.source_received')
+        .map((event) => event.data.execution_id));
+    const rows = events.filter((event) => inlineEventTypes.has(event.type)
+        && !(event.type === 'tool.completed' && event.data.execution_id != null && earlyExecutions.has(event.data.execution_id)));
+    const currentSequence = state === 'active' ? rows.at(-1)?.sequence : undefined;
+
+    return (
+        <section className="agent-research-timeline" data-testid="agent-activity-bar" aria-label={title} data-state={state}>
+            <span className="agent-research-timeline-avatar" aria-hidden="true"><Icon.Activity size={19} /></span>
+            <div className="agent-research-timeline-body">
+                <header className="agent-research-timeline-header">
+                    <strong>{title}</strong>
+                    <span className="agent-research-timeline-status" role="status">{status}</span>
+                </header>
+                <div role="log" aria-label={title} aria-relevant="additions">
+                    <ol className="agent-research-timeline-events">
+                        {rows.map((event) => {
+                            const eventFindings = progressiveFindings([event]).flatMap(({ id }) => {
+                                const finding = findings.get(id);
+                                if (!finding || announced.has(id)) return [];
+                                announced.add(id);
+                                return [finding];
+                            });
+                            if (event.type === 'research.findings' && eventFindings.length === 0) return null;
+                            const task = tasks.find(({ id }) => id === event.data.research_flow_id);
+                            const stage = researchTimelineStage(event, locale);
+                            const detail = event.type === 'tool.started'
+                                ? [stage.detail, stringValue(event.data.purpose) ?? task?.question].filter(Boolean).join(' · ')
+                                : event.type === 'research.task' ? task?.question : stage.detail;
+                            const result = ['research.source_received', 'research.findings', 'tool.completed', 'retrieval.completed'].includes(event.type);
+                            return (
+                                <li key={event.sequence} className="agent-research-timeline-event" data-result={result || undefined}
+                                    data-current={(event.sequence === currentSequence && event.type === 'synthesis.started') || undefined}>
+                                    <span className="agent-research-timeline-icon" aria-hidden="true">{stageIcon(stage.kind, 15)}</span>
+                                    <div className="agent-research-timeline-entry">
+                                        <div className="agent-research-timeline-entry-heading">
+                                            <strong>{stage.title}</strong>
+                                            {event.created_at && <time dateTime={event.created_at}>{eventTime(event.created_at, locale)}</time>}
+                                        </div>
+                                        {event.type === 'research.planned' && tasks.length > 1
+                                            ? <AgentResearchTasks tasks={tasks} locale={locale} />
+                                            : detail && event.type !== 'research.findings' && <p>{detail}</p>}
+                                        {eventFindings.map((finding) => (
+                                            <div className="agent-research-timeline-finding" key={finding.id}>
+                                                <p>{finding.text}</p>
+                                                {onOpenSource ? <Button variant="secondary" size="sm" leadingIcon={<Icon.File size={14} />}
+                                                    aria-label={`${findingCopy.source}: ${finding.citation.title}`}
+                                                    onClick={() => onOpenSource(finding.citation)}>{finding.citation.title}</Button>
+                                                    : <span>{finding.citation.title}</span>}
+                                                <details><summary>{findingCopy.quote}</summary><blockquote>{finding.quote}</blockquote></details>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ol>
+                </div>
+                {(active || paused) && <div className="agent-research-timeline-actions">
+                    {active && latest?.can_cancel !== false && onCancel && (
+                        <Button variant="secondary" size="sm" data-testid="agent-activity-cancel" onClick={onCancel}>
+                            {italian ? 'Annulla' : 'Cancel'}
+                        </Button>
+                    )}
+                    {paused && onContinue && (
+                        <Button variant="primary" size="sm" data-testid="agent-activity-continue" onClick={onContinue}>
+                            {italian ? 'Continua la ricerca' : 'Continue search'}
+                        </Button>
+                    )}
+                </div>}
+            </div>
+        </section>
+    );
+}
+
+function researchTimelineStage(event: AgentRunEvent, locale: 'it' | 'en'): ActivityStage {
+    const italian = locale === 'it';
+    const stage = activityStage(event, 'active', locale);
+    const name = [stringValue(event.data.mcp_server_name), toolNameFor(event)].filter(Boolean).join(' · ');
+    if (event.type === 'research.findings') return { ...stage, kind: 'ready' };
+    if (event.type === 'tool.started') {
+        return { ...stage, detail: name || event.message || '' };
+    }
+    if (event.type === 'tool.completed' || event.type === 'research.source_received') {
+        const count = event.data.result_count;
+        const documents = event.data.result_kind === 'documents';
+        const title = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+            ? italian
+                ? (documents ? (count === 1 ? 'Trovato 1 documento' : `Trovati ${count} documenti`) : (count === 1 ? 'Ricevuto 1 risultato' : `Ricevuti ${count} risultati`))
+                : (documents ? (count === 1 ? 'Found 1 document' : `Found ${count} documents`) : (count === 1 ? 'Received 1 result' : `Received ${count} results`))
+            : (italian ? 'Fonte consultata' : 'Source consulted');
+        return { kind: 'ready', title, detail: name || event.message || '' };
+    }
+    if (event.type === 'retrieval.failed') return { kind: 'error', title: italian ? 'Ricerca non riuscita' : 'Search failed', detail: event.message ?? '' };
+    return stage;
 }
 
 function activityPercent(

@@ -544,7 +544,7 @@ describe('useAgentChat', () => {
         expect(result.current.status).toBe('ready');
     });
 
-    it('retains the question/task list across a long activity stream', async () => {
+    it('retains the plan and all timeline entries across a long activity stream', async () => {
         vi.spyOn(chatApi, 'listMessages').mockResolvedValue([userMessage, assistantMessage]);
         const planned: AgentRunEvent = { ...completedEvent(), sequence: 1, type: 'research.planned',
             data: { tasks: [{ id: 'customer', question: 'Chi è il cliente?' }, { id: 'orders', question: 'Quali sono gli ordini?' }] } };
@@ -560,7 +560,7 @@ describe('useAgentChat', () => {
             events_url: '/events', cancel_url: '/cancel', continue_url: '/continue', user_message: userMessage,
         }));
         expect(result.current.events[0]).toEqual(planned);
-        expect(result.current.events).toHaveLength(51);
+        expect(result.current.events).toHaveLength(events.length);
         expect(result.current.events.at(-1)?.type).toBe('run.completed');
     });
 
