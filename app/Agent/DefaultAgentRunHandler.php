@@ -309,9 +309,11 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
             if ($locked->isTerminal()) {
                 return false;
             }
+            $state = (array) $locked->result_json;
+            unset($state['post_research_resolution']);
             $locked->forceFill([
                 'status' => $status,
-                'result_json' => array_merge((array) $locked->result_json, [
+                'result_json' => array_merge($state, [
                     'phase' => 'final', 'decision' => $outcome->decision,
                     'stop_reason' => $outcome->stopReason, 'response' => $answer->jsonSerialize(),
                     ...$locked->usesSessionEvidence() ? ['evidence' => $outcome->evidence->jsonSerialize()] : [],

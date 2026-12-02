@@ -35,8 +35,9 @@ final readonly class AgentInitialPlanning
             $saved = $state['initial_plan'] ?? null;
             if (! is_array($saved) || ($saved['status'] ?? null) !== 'pending') return null;
             $understanding = \App\Services\Chat\QuestionUnderstanding::fromArray((array) ($state['question_understanding'] ?? []));
+            // A later coverage check can narrow the request before collection starts.
             $eligible = ! $locked->isTerminal() && $understanding->available && $understanding->needsResearch()
-                && ! $understanding->needsClarification && ($state['completed_actions'] ?? []) === []
+                && ! $understanding->needsClarification && ! isset($state['session_context_gap']) && ($state['completed_actions'] ?? []) === []
                 && ($state['waves'] ?? []) === [] && ($state['pending_api_tools'] ?? []) === []
                 && ! ($state['wave_dispatching'] ?? false) && ! isset($state['pending_api_tool'])
                 && (int) data_get($locked->counters_json, 'iterations', 0) === 0

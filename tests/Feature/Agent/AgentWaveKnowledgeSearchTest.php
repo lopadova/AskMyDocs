@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class AgentWaveKnowledgeSearchTest extends TestCase
@@ -275,10 +276,13 @@ final class AgentWaveKnowledgeSearchTest extends TestCase
         $this->assertSame(1, $result->stats['selected_sources']);
     }
 
-    public function test_long_document_retains_distinct_relevant_windows_with_their_own_provenance(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_long_document_retains_distinct_relevant_windows_with_their_own_provenance(bool $batch): void
     {
         app(TenantContext::class)->set('acme');
-        config(['kb.investigation.full_source_max_chars' => 10, 'kb.investigation.long_source_neighbor_radius' => 0]);
+        config(['kb.investigation.full_source_max_chars' => 10, 'kb.investigation.long_source_neighbor_radius' => 0,
+            'agent.waves.batch_kb_source_reads' => $batch]);
         $doc = $this->document('acme', 'orders', 'Report', [
             'U532638 primo evento.', 'Testo intermedio.', 'U532638 secondo evento.',
         ]);

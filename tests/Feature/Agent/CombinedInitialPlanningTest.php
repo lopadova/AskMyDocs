@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Agent;
 
+use App\Agent\AgentContextGenerator;
 use App\Agent\AgentExecutionContext;
 use App\Agent\AgentLoop;
+use App\Agent\AgentSessionResearch;
 use App\Agent\Tools\AgentToolActionResult;
 use App\Agent\Waves\AgentWaveExecutor;
 use App\Ai\AiManager;
 use App\Ai\AiResponse;
+use App\Jobs\ExecuteAgentRunJob;
 use App\Models\AgentRun;
 use App\Models\Conversation;
 use App\Models\ProjectMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Str;
 use Mockery;
 use Padosoft\AskMyDocsConnectorApi\Models\ApiConnector;
 use Padosoft\AskMyDocsConnectorApi\Models\ApiRoute;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class CombinedInitialPlanningTest extends TestCase
@@ -67,6 +72,61 @@ final class CombinedInitialPlanningTest extends TestCase
         $this->assertSame(['orders'], array_column($outcome->completedActions, 'id'));
         $this->assertNotEmpty(data_get($run->fresh()->result_json, 'initial_plan.capability_hash'));
         $this->assertNull(data_get($run->fresh()->result_json, 'question_understanding.initial_plan'));
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_text_session_reuses_the_interpreted_plan_on_the_first_research_wave(bool $concurrent): void
+    {
+        $this->route();
+        $run = $this->runFixture();
+        $run->forceFill(['input_json' => [...$run->input_json, 'session_evidence' => true, 'concurrent_session' => $concurrent]])->save();
+        $context = AgentExecutionContext::fromArray($run->toArray());
+        $waveExecuted = false;
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithProvider')->once()->andReturnUsing(function ($provider, $system, $messages, $options) {
+            $properties = data_get($options, 'response_format.json_schema.schema.properties');
+            $this->assertArrayHasKey('initial_plan', $properties);
+            $this->assertArrayHasKey('deliverable', $properties);
+
+            return $this->interpretation($this->action('get_orders'));
+        });
+        $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function () use (&$waveExecuted) {
+            $this->assertTrue($waveExecuted, 'The planner can run again only after collecting the first observations.');
+
+            return $this->plan(['decision' => 'answer', 'actions' => []]);
+        });
+        $this->app->instance(AiManager::class, $ai);
+        $executor = Mockery::mock(AgentWaveExecutor::class);
+        $executor->shouldReceive('run')->once()->andReturnUsing(function (array $tasks) use ($run, &$waveExecuted) {
+            $this->assertSame(['orders'], array_keys($tasks));
+            $this->assertSame('consumed', data_get($run->fresh()->result_json, 'initial_plan.status'));
+            $waveExecuted = true;
+
+            return ['orders' => new AgentToolActionResult(['order' => ['id' => 'ORDER-42']], 1)];
+        });
+        $this->app->instance(AgentWaveExecutor::class, $executor);
+
+        $assessment = app(AgentLoop::class)->run($run, $context);
+        $this->assertSame('request_research', $assessment->decision);
+        $this->assertSame('pending', data_get($run->fresh()->result_json, 'initial_plan.status'));
+        if ($concurrent) {
+            Bus::fake([ExecuteAgentRunJob::class]);
+            $research = app(AgentSessionResearch::class);
+            $research->request($run, $assessment);
+            $research->startNext($run->fresh());
+            $reassessment = $run->fresh();
+            $this->assertSame('reassess', $reassessment->sessionStage());
+            $outcome = $research->reassess($reassessment, $context);
+            $this->assertSame('request_research', $outcome->decision);
+            $research->request($reassessment, $outcome);
+            $outcome = $research->collect($run->fresh(), $context, null);
+        } else {
+            $outcome = app(AgentContextGenerator::class)->generate($run, $context, null);
+        }
+        $this->assertSame('answer', $outcome->decision);
+        $this->assertSame(['get_orders'], array_column($outcome->completedActions, 'tool'));
+        $this->assertTrue($waveExecuted);
     }
 
     public function test_unknown_proposed_tool_falls_back_to_ordinary_planner_before_dispatch(): void
@@ -165,6 +225,30 @@ final class CombinedInitialPlanningTest extends TestCase
         $snapshot = new \App\Agent\Capabilities\AgentCapabilitySnapshot([], 'new-hash', 0);
         $plan = app(\App\Agent\Planning\AgentInitialPlanning::class)->consume($run, $context, [], $snapshot,
             app(\App\Agent\Evidence\AgentEvidenceFactory::class)->empty());
+        $this->assertNull($plan);
+        $this->assertSame('discarded', data_get($run->fresh()->result_json, 'initial_plan.status'));
+    }
+
+    public function test_session_gap_discovered_after_interpretation_discards_the_initial_proposal(): void
+    {
+        $run = $this->runFixture();
+        $run->forceFill([
+            'input_json' => [...$run->input_json, 'session_evidence' => true],
+            'result_json' => [
+                'question_understanding' => ['available' => true, 'action' => 'research', 'requires_research' => true],
+                'initial_plan' => ['proposal' => ['decision' => 'tools', 'actions' => [$this->action('get_orders')]],
+                    'capability_hash' => 'current-hash', 'status' => 'pending'],
+                'session_context_gap' => ['limitations' => ['A requested field is missing.']],
+            ],
+        ])->save();
+        $context = AgentExecutionContext::fromArray($run->toArray());
+        $tool = new \App\Agent\Tools\AgentToolDefinition('get_orders', 'Orders', 'Read orders', 'api',
+            ['type' => 'object', 'properties' => []], true, true, 1, 1, 1);
+        $snapshot = new \App\Agent\Capabilities\AgentCapabilitySnapshot([], 'current-hash', 0);
+
+        $plan = app(\App\Agent\Planning\AgentInitialPlanning::class)->consume($run, $context, ['get_orders' => $tool], $snapshot,
+            app(\App\Agent\Evidence\AgentEvidenceFactory::class)->empty());
+
         $this->assertNull($plan);
         $this->assertSame('discarded', data_get($run->fresh()->result_json, 'initial_plan.status'));
     }

@@ -10,6 +10,7 @@ use App\Agent\Grounding\AgentClaimBatchEvaluator;
 use App\Agent\Grounding\AgentClaimGroundingValidator;
 use App\Agent\Grounding\AgentSemanticGroundingJudge;
 use App\Ai\AiManager;
+use App\Ai\AiResponse;
 use App\Models\AgentRun;
 use App\Pact\Native\TaskAccess;
 use App\Services\Chat\QuestionAction;
@@ -52,17 +53,7 @@ final readonly class AgentAnswerSynthesizer
                 $understanding['focus'] ?? [], $understanding['subquestions'] ?? [],
             );
         }
-        $language = $understanding['language'] ?? null;
-        if (! is_string($language) || ! \App\Support\SupportedLocale::isSupported($language)) {
-            $language = $this->previousLocale($turnContext);
-        }
-        if (is_string($language) && \App\Support\SupportedLocale::isSupported($language)) {
-            $context = new AgentExecutionContext(
-                $context->runId, $context->tenantId, $context->projectKey,
-                $context->channel, $context->actorType, $context->actorId,
-                \App\Support\SupportedLocale::normalize($language), $context->timezone,
-            );
-        }
+        $context = $this->responseContext($context, $understanding, $turnContext);
         if ($understanding !== null && \App\Services\Chat\QuestionUnderstanding::fromArray($understanding)->isAssistantConversation()) {
             $run = $durableRunId === null ? null : \App\Models\AgentRun::query()->forTenant($context->tenantId)
                 ->where('run_id', $durableRunId)->firstOrFail();
@@ -127,8 +118,11 @@ final readonly class AgentAnswerSynthesizer
             [$response, $payload] = $this->researchDrafts($context, $outcome, $understanding, $durableRunId);
         } else {
             try {
-                [$response, $payload] = $this->structuredDraft($question, $context, $outcome, $understanding, $turnContext,
-                    run: $run, reserveRecovery: $recoverCollectedEvidence);
+                $candidate = isset($run->result_json['post_research_resolution'])
+                    ? app(AgentPostResearchResolution::class)->restoreDraft($run, $outcome) : null;
+                [$response, $payload] = $candidate
+                    ?? $this->structuredDraft($question, $context, $outcome, $understanding, $turnContext,
+                        run: $run, reserveRecovery: $recoverCollectedEvidence);
             } catch (\UnexpectedValueException|\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException $exception) {
                 if (! $recoverCollectedEvidence) {
                     throw $exception;
@@ -693,7 +687,7 @@ final readonly class AgentAnswerSynthesizer
 
     private function draft(string $question, AgentExecutionContext $context, AgentLoopOutcome $outcome,
         ?array $understanding, ?string $turnContext = null, ?int $claimBudget = null, bool $repairAttempt = false, bool $structuredRetry = false,
-        ?AgentRun $run = null, ?string $parentSpanId = null, bool $followUpCorrection = false): \App\Ai\AiResponse
+        ?AgentRun $run = null, ?string $parentSpanId = null, bool $followUpCorrection = false, ?array $researchContract = null): AiResponse
     {
         $evidence = $outcome->evidence->jsonSerialize();
         $system = $this->systemPrompt($context);
@@ -798,7 +792,30 @@ PROMPT;
         if ($tableArtifact === null || $repairAttempt || $claimBudget !== null) {
             $submission['function']['parameters']['properties']['render_table']['enum'] = [false];
         }
-        return app(ProviderDiagnostics::class)->measure($run, 'provider.synthesis', fn () => $this->ai->chatWithHistory(
+        $submissionName = 'submit_agent_answer';
+        if ($researchContract !== null) {
+            $submissionName = 'submit_agent_resolution';
+            $system = str_replace('Do not request more tools.', 'Request further research only through the resolution submission when material evidence is missing.', $system);
+            $system .= "\n".$researchContract['instructions']."\n"
+                .'Submit exactly one resolution. For decision=answer, provide the complete grounded draft and actions=[]. '
+                .'For decision=tools, provide only the missing lookups and answer=null. The evidence field contains all authorized observations.';
+            $submission = ['type' => 'function', 'function' => [
+                'name' => $submissionName,
+                'description' => 'Submit the grounded draft or the remaining research plan.',
+                'parameters' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'decision' => ['type' => 'string', 'enum' => ['answer', 'tools']],
+                        'actions' => $researchContract['actions'],
+                        'answer' => ['anyOf' => [$submission['function']['parameters'], ['type' => 'null']]],
+                    ],
+                    'required' => ['decision', 'actions', 'answer'],
+                    'additionalProperties' => false,
+                ],
+            ]];
+        }
+        $response = app(ProviderDiagnostics::class)->measure($run, $researchContract === null ? 'provider.synthesis' : 'provider.post_research_resolution',
+            fn () => $this->ai->chatWithHistory(
             $system,
             [['role' => 'user', 'content' => json_encode([
                 'question' => $question, 'question_understanding' => $understanding, 'turn_context' => $promptTurnContext,
@@ -808,14 +825,108 @@ PROMPT;
                 ...$sessionFinal && $tableArtifact !== null && ! $repairAttempt && $claimBudget === null ? ['supported_artifacts' => [['type' => 'ui-data-table',
                     'purpose' => 'Display a verified collection of structured tool records.']]] : [],
                 'evidence' => $promptEvidence,
+                ...$researchContract !== null ? ['available_tools' => $researchContract['tools'],
+                    'completed_actions' => array_map(
+                        static fn (array $action): array => array_diff_key($action, ['result' => true, 'arguments_hash' => true]),
+                        array_slice($outcome->completedActions, -40),
+                    )] : [],
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]],
             ['temperature' => 0,
                 ...$structuredRetry ? ['max_tokens' => max(4096, min(16384, (int) config('agent.synthesis.structured_retry_max_tokens', 16384)))] : [],
                 ...is_string($model) && $model !== '' ? ['model' => $model] : [], 'tools' => [$submission],
-                'tool_choice' => ['type' => 'function', 'function' => ['name' => 'submit_agent_answer']]],
-        ), array_filter(['operation' => $followUpCorrection ? 'session_followup_answer_retry'
-            : ($sessionFinal ? 'session_final_answer' : ($repairAttempt ? 'repair_draft' : 'structured_draft')),
+                'tool_choice' => ['type' => 'function', 'function' => ['name' => $submissionName]]],
+        ), array_filter(['operation' => $researchContract !== null ? 'post_research_resolution' : ($followUpCorrection ? 'session_followup_answer_retry'
+            : ($sessionFinal ? 'session_final_answer' : ($repairAttempt ? 'repair_draft' : 'structured_draft'))),
             'attempt' => $structuredRetry ? 2 : 1, 'model' => $model, 'wait_for' => 'provider_response'], static fn ($value) => $value !== null), $parentSpanId);
+
+        if ($researchContract !== null) {
+            $payload = $this->resolutionPayload($response);
+            $schema = $submission['function']['parameters'];
+            $validator = new \Opis\JsonSchema\Validator;
+            if (! $validator->validate(json_decode(json_encode($payload, JSON_THROW_ON_ERROR)),
+                json_decode(json_encode($schema, JSON_THROW_ON_ERROR)))->isValid()) {
+                throw new \UnexpectedValueException('Invalid post-research resolution schema.');
+            }
+        }
+
+        return $response;
+    }
+
+    /** @return array{AiResponse, array} */
+    public function proposePostResearchResolution(string $question, AgentExecutionContext $context, AgentLoopOutcome $outcome,
+        array $understanding, ?string $turnContext, AgentRun $run, array $contract): array
+    {
+        $context = $this->responseContext($context, $understanding, $turnContext);
+        $response = $this->draft($question, $context, $outcome, $understanding, $turnContext, run: $run, researchContract: $contract);
+        $payload = $this->resolutionPayload($response);
+        if ($payload['decision'] === 'answer') {
+            if ($payload['actions'] !== [] || ($payload['answer']['completeness'] ?? null) !== 'complete'
+                || $payload['answer']['claims'] === [] || $payload['answer']['requires_selection']) {
+                throw new \UnexpectedValueException('Combined submission did not contain a complete cited draft.');
+            }
+            $payload['answer'] = $this->normalizeDraftSources($payload['answer'], $outcome);
+            if (! $this->grounding->validate($question, $outcome->evidence->jsonSerialize(), $payload['answer']['claims'])['valid']) {
+                throw new \UnexpectedValueException('Combined draft citations could not be bound.');
+            }
+        } elseif ($payload['answer'] !== null || $payload['actions'] === []) {
+            throw new \UnexpectedValueException('Combined submission did not contain a research plan.');
+        }
+
+        return [$response, $payload];
+    }
+
+    private function responseContext(AgentExecutionContext $context, ?array $understanding, ?string $turnContext): AgentExecutionContext
+    {
+        $language = $understanding['language'] ?? null;
+        if (! is_string($language) || ! \App\Support\SupportedLocale::isSupported($language)) {
+            $language = $this->previousLocale($turnContext);
+        }
+        if (! is_string($language) || ! \App\Support\SupportedLocale::isSupported($language)) {
+            return $context;
+        }
+
+        return new AgentExecutionContext(
+            $context->runId, $context->tenantId, $context->projectKey,
+            $context->channel, $context->actorType, $context->actorId,
+            \App\Support\SupportedLocale::normalize($language), $context->timezone,
+        );
+    }
+
+    private function resolutionPayload(AiResponse $response): array
+    {
+        $call = $response->toolCalls[0] ?? null;
+        if (count($response->toolCalls) !== 1 || ($call['name'] ?? null) !== 'submit_agent_resolution') {
+            throw new \UnexpectedValueException('Expected one post-research resolution submission.');
+        }
+        $arguments = $call['arguments'] ?? null;
+        $payload = is_string($arguments) ? json_decode($arguments, true, flags: JSON_THROW_ON_ERROR) : $arguments;
+        if (! is_array($payload)) {
+            throw new \UnexpectedValueException('Invalid post-research resolution arguments.');
+        }
+
+        return $payload;
+    }
+
+    private function normalizeDraftSources(array $payload, AgentLoopOutcome $outcome): array
+    {
+        // Choices are local to THIS exact prompt. Persist full identities
+        // before task drafts merge or a later envelope changes ordering.
+        if (config('reasoning.selective_validation') && is_array($payload['claims'] ?? null)) {
+            foreach ($payload['claims'] as &$claim) {
+                if (! is_array($claim)) continue;
+                $original = $claim;
+                $claim = app(\App\Services\Chat\Reasoning\EvidenceProjector::class)
+                    ->resolveSourceIdentity($outcome->evidence->jsonSerialize(), $claim);
+                if ($claim !== $original && ! isset($claim['source_selection']) && ! isset($claim['source_selection_error'])) {
+                    $claim['source_selection'] ??= ['method' => isset($original['source_ref']) && in_array($original['evidence_hash'] ?? null, [null, ''], true)
+                        ? 'current_source_reference' : 'unique_evidence_hash',
+                        'original_source' => array_intersect_key($original, array_flip(['source_ref', 'document_id', 'tool_execution_id', 'evidence_hash', 'record_path']))];
+                }
+            }
+            unset($claim);
+        }
+
+        return $payload;
     }
 
     /** Malformed output or a provider failure gets one retry with the same evidence. */
@@ -853,22 +964,7 @@ PROMPT;
                         && ! ($payload['render_table'] ?? false) && ! ($payload['requires_selection'] ?? false)))) {
                     throw new \UnexpectedValueException('Synthesizer did not return a usable answer submission.');
                 }
-                // Choices are local to THIS exact prompt. Persist full identities
-                // before task drafts merge or a later envelope changes ordering.
-                if (config('reasoning.selective_validation') && is_array($payload['claims'] ?? null)) {
-                    foreach ($payload['claims'] as &$claim) {
-                        if (! is_array($claim)) continue;
-                        $original = $claim;
-                        $claim = app(\App\Services\Chat\Reasoning\EvidenceProjector::class)
-                            ->resolveSourceIdentity($outcome->evidence->jsonSerialize(), $claim);
-                        if ($claim !== $original && ! isset($claim['source_selection']) && ! isset($claim['source_selection_error'])) {
-                            $claim['source_selection'] ??= ['method' => isset($original['source_ref']) && in_array($original['evidence_hash'] ?? null, [null, ''], true)
-                                ? 'current_source_reference' : 'unique_evidence_hash',
-                                'original_source' => array_intersect_key($original, array_flip(['source_ref', 'document_id', 'tool_execution_id', 'evidence_hash', 'record_path']))];
-                        }
-                    }
-                    unset($claim);
-                }
+                $payload = $this->normalizeDraftSources($payload, $outcome);
                 $diagnostics->end($run, $span);
                 return [$response, $payload];
             } catch (\UnexpectedValueException|\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException $exception) {

@@ -933,12 +933,21 @@ class KbSearchService
     /** Revalidate the chunk IDs in one source map without loading each chunk's body again. */
     public function allowedMemoryChunkIds(int $documentId, array $chunkIds, RetrievalFilters $filters): array
     {
-        if ($chunkIds === []) return [];
+        return $this->allowedMemoryChunks([$documentId], $chunkIds, $filters)->pluck('id')->all();
+    }
+
+    /** @return Collection<int, KnowledgeChunk> */
+    public function allowedMemoryChunks(array $documentIds, array $chunkIds, RetrievalFilters $filters): Collection
+    {
+        if ($documentIds === [] || $chunkIds === []) {
+            return collect();
+        }
         $query = KnowledgeChunk::query()->forTenant(app(TenantContext::class)->current())
-            ->select(['id', 'knowledge_document_id'])->whereIntegerInRaw('knowledge_chunks.id', $chunkIds)
-            ->where('knowledge_document_id', $documentId)->with('document');
+            ->select(['id', 'knowledge_document_id', 'chunk_order'])->whereIntegerInRaw('knowledge_chunks.id', $chunkIds)
+            ->whereIntegerInRaw('knowledge_document_id', $documentIds)->with('document');
         $this->applyFilters($query, $filters);
-        return $this->filterByFolderGlobs($query->get(), $filters->folderGlobs)->pluck('id')->all();
+
+        return $this->filterByFolderGlobs($query->get(), $filters->folderGlobs);
     }
 
     /**
