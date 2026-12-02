@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FakeRealtimeDriver } from '@agents-full-duplex/realtime-agent-client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -65,12 +65,16 @@ it('renders research immediately and starts a second voice request after a parti
     await act(async () => voice.start());
     act(() => driver.emit({ type: 'agent.tool.call', call: { id: 'voice-call', name: 'askmydocs.chat_turn', base_revision: 1,
         arguments: { question: user.content } } }));
-    const tasks = await screen.findByTestId('agent-research-tasks');
+    const activity = await screen.findByTestId('agent-activity-bar');
+    expect(await within(activity).findByText('Ricerca nei documenti · Chi è il cliente?')).toBeVisible();
+    fireEvent.click(await within(activity).findByRole('button', { name: 'Informazioni sulla risposta' }));
+    const dialog = screen.getByRole('dialog');
+    const tasks = within(dialog).getByTestId('agent-research-tasks');
     expect(screen.getByText(user.content)).toBeVisible();
     expect(tasks).toHaveTextContent('Chi è il cliente?');
     expect(tasks).toHaveTextContent('Quali sono gli ordini?');
     expect(within(tasks).getAllByRole('listitem')[0]).toHaveTextContent('Ricerca nei documenti');
-    expect(await screen.findByText('In corso')).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Chiudi informazioni' }));
     expect(driver.toolResults).toHaveLength(0);
     expect(voice.active).toBe(true);
     await act(async () => {
@@ -91,7 +95,7 @@ it('renders research immediately and starts a second voice request after a parti
     act(() => driver.emit({ type: 'agent.tool.call', call: { id: 'voice-call-2', name: 'askmydocs.chat_turn', base_revision: 2,
         arguments: { question: secondUser.content } } }));
     expect(await screen.findByText(secondUser.content)).toBeVisible();
-    expect(await screen.findByText('In corso')).toBeVisible();
+    expect(await screen.findByText('Ricerca nei documenti · Chi è il cliente?')).toBeVisible();
     expect(driver.toolResults).toHaveLength(1);
     await act(async () => {
         events.enqueue(sse({ ...plan, run_id: currentRun.run_id, sequence: 3, type: 'run.completed', data: {} }));
