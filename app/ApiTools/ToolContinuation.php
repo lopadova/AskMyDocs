@@ -6,6 +6,7 @@ namespace App\ApiTools;
 
 use App\Agent\AgentEventPublisher;
 use App\Agent\AgentExecutionContext;
+use App\Agent\AgentResearchProgress;
 use App\Agent\AgentRunDispatcher;
 use App\Agent\Budget\AgentBudgetTracker;
 use App\Agent\Evidence\AgentEvidenceEnvelope;
@@ -31,7 +32,7 @@ final readonly class ToolContinuation
             if ($owner->isTerminal() || $tool->project_key !== ($owner->project_key ?? '')) {
                 throw new \DomainException('api_tool_continuation_scope_mismatch');
             }
-            $context = AgentExecutionContext::fromArray($tool->context);
+            $context = AgentExecutionContext::fromArray($tool->context, $owner);
             $context->assertMatches($owner);
             if (in_array(data_get($tool->continuation, 'type'), ['agent', 'chat'], true) && (data_get($tool->continuation, 'type') !== 'agent' || data_get($tool->continuation, 'agent_run_id') !== $owner->id || data_get($tool->continuation, 'execution_id') !== $payload['execution_id'])) {
                 throw new \DomainException('api_tool_continuation_already_attached');
@@ -165,7 +166,7 @@ final readonly class ToolContinuation
                 $locked->forceFill(['resumed_at' => now()])->save();
                 return null;
             }
-            AgentExecutionContext::fromArray($locked->context)->assertMatches($agent);
+            AgentExecutionContext::fromArray($locked->context, $agent)->assertMatches($agent);
             $checkpoint = (array) $agent->result_json;
             $wave = isset($handoff['wave_id']);
             // A queue dispatch can fail after the merge committed. Re-drive only the dispatch.
@@ -226,7 +227,10 @@ final readonly class ToolContinuation
             ])])->save();
             (new AgentBudgetTracker($agent))->recordResult((int) $locked->physical_requests, strlen(json_encode($safe, JSON_THROW_ON_ERROR)), $success);
             app(AgentEventPublisher::class)->publish($agent, $success ? 'tool.completed' : 'tool.failed', $success ? 'tool.completed' : 'tool.failed',
-                ['tool' => $toolDefinition->displayName], ['tool' => $toolDefinition->name, 'action_id' => $handoff['action_id'], 'tool_run_id' => $tool->id]);
+                ['tool' => $toolDefinition->displayName], ['tool' => $toolDefinition->name,
+                    'action_id' => $handoff['action_id'], 'tool_run_id' => $tool->id,
+                    ...$success ? AgentResearchProgress::resultDetails($toolDefinition, $safe) : [],
+                ] + AgentResearchProgress::toolDetails($toolDefinition));
             foreach ($finishedWaves as $finishedWave) { app(AgentEventPublisher::class)->publish($agent, 'wave.completed', data: $finishedWave); }
             if (! $ready) {
                 $locked->forceFill(['resumed_at' => now()])->save();

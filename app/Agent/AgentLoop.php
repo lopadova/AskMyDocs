@@ -417,7 +417,7 @@ final readonly class AgentLoop
                             'tool' => $tool->name,
                             'action_id' => $action->id,
                             'error_code' => $code,
-                        ] + $this->activityToolData($tool),
+                        ] + AgentResearchProgress::toolDetails($tool),
                         $this->progress($budget, $plan),
                     );
                     $this->checkpoint($run, $evidence, $completed, $results, $retrieved);
@@ -540,7 +540,8 @@ final readonly class AgentLoop
                         'physical_requests' => $result->physicalRequests,
                         'complete' => $result->complete,
                         'stop_reason' => $result->stopReason,
-                    ] + $this->activityToolData($tool);
+                        ...$result->successful() ? AgentResearchProgress::resultDetails($tool, $result->body) : [],
+                    ] + AgentResearchProgress::toolDetails($tool);
                     if (! $result->complete && is_array($result->stats['mcp'] ?? null)) {
                         $eventData['mcp_interaction'] = $result->stats['mcp'];
                     }
@@ -615,7 +616,7 @@ final readonly class AgentLoop
                         'tool' => $tool->name,
                         'action_id' => $action->id,
                         'error_code' => $this->errorCode($exception),
-                    ] + $this->activityToolData($tool);
+                    ] + AgentResearchProgress::toolDetails($tool);
                     $debug = $this->mcpDebug->capture(
                         $tool,
                         $resolved,
@@ -723,7 +724,7 @@ final readonly class AgentLoop
                     'tool.progress',
                     ['completed' => $completed, 'estimated' => $estimated],
                     ['tool' => $tool->name, 'action_id' => $action->id]
-                        + $this->activityToolData($tool)
+                        + AgentResearchProgress::toolDetails($tool)
                         + $event,
                     $this->progress($budget, $plan),
                 );
@@ -774,7 +775,7 @@ final readonly class AgentLoop
                 'tool' => $tool->name,
                 'action_id' => $action->id,
                 'purpose' => $action->purpose,
-            ] + $this->activityToolData($tool),
+            ] + AgentResearchProgress::toolDetails($tool),
             $this->progress($budget, $plan),
         );
 
@@ -808,32 +809,6 @@ final readonly class AgentLoop
             'latency_ms' => (int) round((microtime(true) - $started) * 1000),
             'completed_at' => now(),
         ])->save();
-    }
-
-    /** @return array<string,string> */
-    private function activityToolData(AgentToolDefinition $tool): array
-    {
-        $data = [
-            'tool_kind' => $tool->kind,
-            'tool_display_name' => $tool->displayName,
-        ];
-        if ($tool->kind !== 'mcp') {
-            return $data;
-        }
-
-        $provenance = is_array($tool->metadata['provenance'] ?? null)
-            ? $tool->metadata['provenance']
-            : [];
-        $serverName = $provenance['server_name'] ?? $tool->metadata['server_name'] ?? null;
-        $remoteName = $provenance['tool_remote_name'] ?? $tool->displayName;
-        if (is_string($serverName) && $serverName !== '') {
-            $data['mcp_server_name'] = $serverName;
-        }
-        if (is_string($remoteName) && $remoteName !== '') {
-            $data['mcp_tool_name'] = $remoteName;
-        }
-
-        return $data;
     }
 
     private function recordSkippedExecution(

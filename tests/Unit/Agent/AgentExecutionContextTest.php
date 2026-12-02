@@ -6,6 +6,7 @@ namespace Tests\Unit\Agent;
 
 use App\Agent\AgentExecutionContext;
 use App\Agent\AgentExecutionContextFactory;
+use App\Models\AgentRun;
 use App\Models\User;
 use App\Support\TenantContext;
 use Illuminate\Support\Facades\App;
@@ -40,11 +41,21 @@ final class AgentExecutionContextTest extends TestCase
             actorId: '42',
             locale: 'it-IT',
             timezone: 'Europe/Rome',
+            conversationId: 7,
         );
 
         $restored = AgentExecutionContext::fromArray($original->jsonSerialize());
 
         $this->assertEquals($original, $restored);
+        $run = new AgentRun([...$original->jsonSerialize(), 'user_id' => 42]);
+        $restored->assertMatches($run);
+        $legacy = $original->jsonSerialize();
+        unset($legacy['conversation_id']);
+        $this->assertEquals($original, AgentExecutionContext::fromArray($legacy, $run));
+
+        $run->conversation_id = 8;
+        $this->expectExceptionMessage('agent_run_context_mismatch');
+        $restored->assertMatches($run);
     }
 
     public function test_activating_a_restored_context_selects_the_matching_catalog(): void

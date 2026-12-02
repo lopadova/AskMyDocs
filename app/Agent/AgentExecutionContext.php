@@ -28,6 +28,7 @@ final readonly class AgentExecutionContext implements JsonSerializable
         public ?string $actorId,
         public string $locale,
         public string $timezone,
+        public ?int $conversationId = null,
     ) {
         if ($runId === '' || $tenantId === '') {
             throw new \InvalidArgumentException('Agent execution context requires run and tenant identifiers.');
@@ -76,7 +77,8 @@ final readonly class AgentExecutionContext implements JsonSerializable
             && $run->actor_type === $this->actorType
             && $run->actor_id === $this->actorId
             && $run->locale === $this->locale
-            && $run->timezone === $this->timezone;
+            && $run->timezone === $this->timezone
+            && $run->conversation_id === $this->conversationId;
 
         if ($this->actorType === 'user') {
             $matches = $matches && $run->user_id !== null && (string) $run->user_id === $this->actorId;
@@ -92,7 +94,7 @@ final readonly class AgentExecutionContext implements JsonSerializable
         }
     }
 
-    /** @return array<string,string|null> */
+    /** @return array<string,string|int|null> */
     public function jsonSerialize(): array
     {
         return [
@@ -104,11 +106,19 @@ final readonly class AgentExecutionContext implements JsonSerializable
             'actor_id' => $this->actorId,
             'locale' => $this->locale,
             'timezone' => $this->timezone,
+            'conversation_id' => $this->conversationId,
         ];
     }
 
+    public static function fromRun(AgentRun $run): self
+    {
+        return self::fromArray($run->only([
+            'run_id', 'tenant_id', 'project_key', 'channel', 'actor_type', 'actor_id', 'locale', 'timezone', 'conversation_id',
+        ]));
+    }
+
     /** @param array<string,mixed> $payload */
-    public static function fromArray(array $payload): self
+    public static function fromArray(array $payload, ?AgentRun $legacyRun = null): self
     {
         return new self(
             runId: (string) ($payload['run_id'] ?? ''),
@@ -121,6 +131,9 @@ final readonly class AgentExecutionContext implements JsonSerializable
             actorId: isset($payload['actor_id']) ? (string) $payload['actor_id'] : null,
             locale: SupportedLocale::normalize(isset($payload['locale']) ? (string) $payload['locale'] : null),
             timezone: (string) ($payload['timezone'] ?? config('app.timezone', 'UTC')),
+            conversationId: array_key_exists('conversation_id', $payload)
+                ? (isset($payload['conversation_id']) ? (int) $payload['conversation_id'] : null)
+                : $legacyRun?->conversation_id,
         );
     }
 }

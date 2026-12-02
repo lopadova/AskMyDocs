@@ -48,7 +48,9 @@ final class VerifiedAnswerCheckpoint
             $checkedResult = $run->result_json;
             $context = AgentExecutionContext::fromArray($run->toArray());
             $context->assertMatches($run);
-            if (($snapshot['context'] ?? null) !== $context->jsonSerialize()
+            $snapshotContext = (array) ($snapshot['context'] ?? []);
+            $snapshotContext += ['conversation_id' => $run->conversation_id];
+            if ($snapshotContext !== $context->jsonSerialize()
                 || ($snapshot['question_hash'] ?? null) !== hash('sha256', (string) data_get($run->input_json, 'question', ''))
                 || ($snapshot['destination'] ?? null) !== $this->destination($run)) return false;
             $context->activate();
@@ -103,12 +105,12 @@ final class VerifiedAnswerCheckpoint
                 $this->toolSources($safe['api_tools'], $claims),
                 [$notice], grounding: ['status' => 'grounded', 'claims' => $claims,
                     'source_excerpts' => [], 'recovery' => ['reason' => in_array($reason, ['worker_timeout', 'agent_run_failed'], true) ? $reason : 'agent_run_failed']]);
-            return DB::transaction(function () use ($run, $answer, $snapshot, $checkedInput, $checkedResult, $safe): bool {
+            return DB::transaction(function () use ($run, $answer, $snapshot, $snapshotContext, $checkedInput, $checkedResult, $safe): bool {
                 $locked = AgentRun::query()->forTenant($run->tenant_id)->whereKey($run->id)->lockForUpdate()->firstOrFail();
                 if (! in_array($locked->status, [AgentRun::STATUS_RUNNING, AgentRun::STATUS_QUEUED], true)
                     || $locked->input_json !== $checkedInput || $locked->result_json !== $checkedResult
                     || data_get($locked->result_json, 'verified_answer_checkpoint') !== $snapshot
-                    || ($snapshot['context'] ?? null) !== AgentExecutionContext::fromArray($locked->toArray())->jsonSerialize()
+                    || $snapshotContext !== AgentExecutionContext::fromRun($locked)->jsonSerialize()
                     || ($snapshot['question_hash'] ?? null) !== hash('sha256', (string) data_get($locked->input_json, 'question', ''))
                     || ($snapshot['destination'] ?? null) !== $this->destination($locked)) return false;
                 $locked->forceFill(['status' => AgentRun::STATUS_PARTIAL, 'completed_at' => now(), 'error_code' => null,

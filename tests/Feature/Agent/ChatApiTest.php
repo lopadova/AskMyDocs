@@ -51,13 +51,18 @@ final class ChatApiTest extends TestCase
         $this->assertSame(4, data_get($run->input_json, 'depth'));
         $this->assertSame(['it'], data_get($run->input_json, 'filters.languages'));
         $this->assertSame([], data_get($run->input_json, 'live_sources.api'));
-        Queue::assertPushed(ExecuteAgentRunJob::class, fn ($job) => $job->agentRunId === $run->id && $job->tenantId === 'acme');
+        Queue::assertPushed(ExecuteAgentRunJob::class, fn ($job) => $job->agentRunId === $run->id
+            && $job->tenantId === 'acme' && $job->conversationId === $conversation);
         $this->api('GET', "/api/chat/runs/$id")->assertOk()->assertJsonPath('status', 'queued')
             ->assertJsonPath('conversation_id', $conversation)->assertHeader('Cache-Control', 'no-store, private');
         $this->api('GET', "/api/chat/conversations/$conversation/messages")->assertOk()
             ->assertJsonPath('0.content', 'Incrocia U858724 e U858798');
         $this->api('POST', "/api/chat/runs/$id/cancel")->assertOk()->assertJsonPath('status', 'cancelled');
         $this->api('GET', "/api/chat/runs/$id")->assertOk()->assertJsonPath('terminal', true);
+        $this->api('GET', "/api/chat/conversations/$conversation/messages")->assertOk()
+            ->assertJsonPath('0.metadata.agent_activity.0.conversation_id', $conversation)
+            ->assertJsonPath('0.metadata.agent_activity.0.run_id', $id)
+            ->assertJsonPath('0.metadata.agent_activity.0.type', 'run.cancelled');
     }
 
     public function test_chat_api_waits_for_separate_session_and_research_workers(): void

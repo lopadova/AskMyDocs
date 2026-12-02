@@ -8,6 +8,7 @@ use App\Agent\AgentEventPublisher;
 use App\Agent\AgentExecutionContext;
 use App\Agent\AgentLoopOutcome;
 use App\Agent\AgentPostResearchResolution;
+use App\Agent\AgentResearchProgress;
 use App\Agent\AgentRunControl;
 use App\Agent\AgentRunDeadline;
 use App\Agent\Budget\AgentBudgetTracker;
@@ -303,7 +304,8 @@ final class AgentWaveCoordinator
                     'wave_id' => $waveId, 'action_id' => $id, 'execution_id' => $item['execution']->id, 'purpose' => $item['action']->purpose];
                 $tasks[$id] = static fn () => app(AgentWaveTask::class)->execute($payload);
                 $this->events->publish($run, 'tool.started', 'tool.started', ['tool' => $item['tool']->displayName],
-                    ['tool' => $item['tool']->name, 'action_id' => $id, 'wave_id' => $waveId]);
+                    ['tool' => $item['tool']->name, 'action_id' => $id, 'wave_id' => $waveId,
+                        'purpose' => $item['action']->purpose] + AgentResearchProgress::toolDetails($item['tool']));
             }
             unset($item);
             $this->checkpoint($run, $evidence, $completed, $results);
@@ -384,7 +386,10 @@ final class AgentWaveCoordinator
                 $results[$id] = $body;
                 $this->events->publish($run, $observation->successful() ? 'tool.completed' : 'tool.failed',
                     $observation->successful() ? 'tool.completed' : 'tool.failed', ['tool' => $tool->displayName],
-                    ['tool' => $tool->name, 'action_id' => $id, 'wave_id' => $waveId, 'physical_requests' => $observation->physicalRequests]);
+                    ['tool' => $tool->name, 'action_id' => $id, 'wave_id' => $waveId,
+                        'execution_id' => $execution->id, 'physical_requests' => $observation->physicalRequests,
+                        ...$observation->successful() ? AgentResearchProgress::resultDetails($tool, $observation->body) : [],
+                    ] + AgentResearchProgress::toolDetails($tool));
                 if ($observation->stopReason === 'physical_hard_limit') $confirmation = 'physical_hard_limit';
                 if (in_array($observation->stopReason, ['mcp_confirmation_required', 'mcp_input_required', 'mcp_task_accepted'], true)) {
                     $interactions[] = ['reason' => $observation->stopReason, 'interaction' => $observation->stats['mcp'] ?? []];

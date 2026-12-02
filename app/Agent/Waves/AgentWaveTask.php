@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Agent\Waves;
 
+use App\Agent\AgentEventPublisher;
 use App\Agent\AgentExecutionContext;
+use App\Agent\AgentResearchProgress;
 use App\Agent\AgentRetrievalFiltersFactory;
 use App\Agent\AgentRunControl;
 use App\Agent\Budget\AgentBudgetTracker;
@@ -34,9 +36,10 @@ final class AgentWaveTask
         $user = Auth::user();
         try {
             $context = AgentExecutionContext::fromArray($payload['context']);
-            $context->activate();
             $run = AgentRun::query()->forTenant($context->tenantId)->findOrFail($payload['run_id']);
+            $context = AgentExecutionContext::fromArray($payload['context'], $run);
             $context->assertMatches($run);
+            $context->activate();
             Auth::forgetGuards();
             if ($context->actorType === 'user') {
                 if ($run->user === null || ! $run->user->is_active || ($context->projectKey !== null
@@ -97,6 +100,22 @@ final class AgentWaveTask
                         new AgentBudgetTracker($worker, persist: false), waveHandoff: $handoff);
                 }
                 app(AgentRunControl::class)->ensureActive($run);
+                if ($context->conversationId !== null && isset($payload['execution_id']) && $result->successful()
+                    && ! isset($result->body['_api_tool_pending'])
+                    && ! in_array($result->stopReason, ['mcp_confirmation_required', 'mcp_input_required', 'mcp_task_accepted'], true)) {
+                    try {
+                        app(AgentEventPublisher::class)->publish($run, 'research.source_received', data: [
+                            ...AgentResearchProgress::resultDetails($tool, $result->body),
+                            ...AgentResearchProgress::toolDetails($tool),
+                            'tool' => $tool->name,
+                            'execution_id' => $payload['execution_id'],
+                        ]);
+                    } catch (\Throwable $exception) {
+                        // The coordinator still receives the result and records its final tool event.
+                        \Illuminate\Support\Facades\Log::warning('Research activity unavailable.', ['exception_class' => $exception::class]);
+                    }
+                }
+
                 return new AgentToolActionResult($result->body, $result->physicalRequests, $result->complete, $result->stopReason,
                     [...$result->stats, 'wave_latency_ms' => (int) ((hrtime(true) - $taskStarted) / 1_000_000)]);
             }), ['tool_kind' => $payload['tool']->kind, 'tool_name' => $payload['tool']->name, 'wait_reason' => 'tool_response']));

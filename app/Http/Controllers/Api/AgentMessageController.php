@@ -56,7 +56,7 @@ final class AgentMessageController extends Controller
             $conversation,
             is_array($validated['selection'] ?? null) ? $validated['selection'] : null,
         );
-        $context = $contexts->forUser($user, $conversation->project_key);
+        $context = $contexts->forUser($user, $conversation->project_key, conversationId: $conversation->id);
         $content = $selection === null
             ? $validated['content']
             : $this->selectionDisplayMessage($selection, $context->locale);

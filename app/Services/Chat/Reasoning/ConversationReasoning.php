@@ -464,7 +464,7 @@ final readonly class ConversationReasoning
             || ($owner instanceof Conversation ? $run->conversation_id != $owner->getKey() : $run->widget_session_id != $owner->getKey())) {
             return false;
         }
-        $context = AgentExecutionContext::fromArray($run->only(['run_id', 'tenant_id', 'project_key', 'channel', 'actor_type', 'actor_id', 'locale', 'timezone']));
+        $context = AgentExecutionContext::fromRun($run);
         return isset(app(AgentToolRegistry::class)->forContext($context, $actor)[$reference['tool']]);
     }
 

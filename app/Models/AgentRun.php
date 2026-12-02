@@ -43,6 +43,7 @@ final class AgentRun extends Model
             'counters_json' => 'array',
             'result_json' => 'array',
             'last_sequence' => 'integer',
+            'conversation_id' => 'integer',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',

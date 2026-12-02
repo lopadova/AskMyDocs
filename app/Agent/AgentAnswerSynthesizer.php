@@ -896,7 +896,7 @@ PROMPT;
         return new AgentExecutionContext(
             $context->runId, $context->tenantId, $context->projectKey,
             $context->channel, $context->actorType, $context->actorId,
-            \App\Support\SupportedLocale::normalize($language), $context->timezone,
+            \App\Support\SupportedLocale::normalize($language), $context->timezone, $context->conversationId,
         );
     }
 
