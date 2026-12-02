@@ -305,7 +305,7 @@ final class AgentWaveCoordinator
                 $tasks[$id] = static fn () => app(AgentWaveTask::class)->execute($payload);
                 $this->events->publish($run, 'tool.started', 'tool.started', ['tool' => $item['tool']->displayName],
                     ['tool' => $item['tool']->name, 'action_id' => $id, 'wave_id' => $waveId,
-                        'purpose' => $item['action']->purpose] + AgentResearchProgress::toolDetails($item['tool']));
+                        'execution_id' => $item['execution']->id, 'purpose' => $item['action']->purpose] + AgentResearchProgress::toolDetails($item['tool']));
             }
             unset($item);
             $this->checkpoint($run, $evidence, $completed, $results);

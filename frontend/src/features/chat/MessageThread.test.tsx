@@ -58,51 +58,101 @@ describe('MessageThread agent activity', () => {
         });
     });
 
-    it('restores findings from history and keeps them above the consolidated answer', () => {
+    it('shows historical findings in the answer info after reload', () => {
+        const user = message(10, 'user', 'Informazioni sul reso', { agent_run_id: 'run-1', agent_activity: [findingEvent, completedEvent] });
+        const assistant = message(11, 'assistant', 'Il cliente ha poi trovato il barcode.', { agent_run_id: 'run-1' });
+        renderThread(<MessageThread conversationId={1} messages={[user, assistant]} sdkStatus="ready" />);
+        expect(screen.queryByTestId('agent-activity-bar')).not.toBeInTheDocument();
+        expect(screen.queryByText('Il cliente segnala il barcode mancante il 3 luglio.')).not.toBeInTheDocument();
+        fireEvent.click(within(screen.getByTestId('chat-message-11')).getByRole('button', { name: 'Informazioni sulla risposta' }));
+        expect(within(screen.getByRole('dialog')).getByText('Il cliente segnala il barcode mancante il 3 luglio.')).toBeVisible();
+    });
+
+    it('keeps only the info action for reloaded turns that ended without an answer', () => {
         const user = message(10, 'user', 'Informazioni sul reso', { agent_run_id: 'run-1', agent_activity: [findingEvent,
             { ...completedEvent, type: 'run.failed' }] });
-        const { rerender } = renderThread(<MessageThread conversationId={1} messages={[user]} sdkStatus="ready" />);
-        expect(screen.getByTestId('agent-activity-bar')).toHaveAttribute('data-state', 'failed');
-        expect(screen.getByText('Il cliente segnala il barcode mancante il 3 luglio.')).toBeInTheDocument();
-        const assistant = message(11, 'assistant', 'Il cliente ha poi trovato il barcode.', { agent_run_id: 'run-1' });
-        rerender(<QueryClientProvider client={new QueryClient()}><MessageThread conversationId={1} messages={[user, assistant]} sdkStatus="ready" /></QueryClientProvider>);
-        const finding = screen.getByText('Il cliente segnala il barcode mancante il 3 luglio.');
-        const answer = screen.getByText('Il cliente ha poi trovato il barcode.');
-        expect(finding.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        renderThread(<MessageThread conversationId={1} messages={[user]} sdkStatus="ready" />);
+        expect(screen.queryByTestId('agent-activity-bar')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Informazioni sulla risposta' }));
+        expect(within(screen.getByRole('dialog')).getByText('Il cliente segnala il barcode mancante il 3 luglio.')).toBeVisible();
     });
 
-    it('merges persisted and live finding events without duplicating results', () => {
+    it('deduplicates findings and opens the verified excerpt in a popover', () => {
         const user = message(10, 'user', 'Informazioni sul reso', { agent_run_id: 'run-1', agent_activity: [findingEvent] });
+        const openSource = vi.fn();
         renderThread(<MessageThread conversationId={1} messages={[user]} sdkStatus="streaming" activeAgentRunId="run-1"
-            agentEvents={[findingEvent]} />);
-        expect(screen.getAllByText('Il cliente segnala il barcode mancante il 3 luglio.')).toHaveLength(1);
-        expect(screen.getByTestId('agent-activity-bar')).toBeInTheDocument();
+            agentEvents={[findingEvent]} onOpenSource={openSource} />);
+        const ribbon = screen.getByRole('group', { name: 'Attività di ricerca' });
+        const chips = within(ribbon).getAllByRole('button');
+        expect(chips).toHaveLength(1);
+        fireEvent.click(chips[0]);
+        const details = screen.getByRole('dialog', { name: 'Risultati verificati' });
+        expect(details).toHaveTextContent('Il cliente segnala il barcode mancante il 3 luglio.');
+        fireEvent.click(within(details).getByText('Passaggio della fonte'));
+        expect(details).toHaveTextContent('Der Barcode fehlt für die Rücksendung.');
+        fireEvent.click(within(details).getByRole('button', { name: 'Apri fonte: Email del 3 luglio, 13:52' }));
+        expect(openSource).toHaveBeenCalledWith(expect.objectContaining({ document_id: 11 }));
     });
 
-    it('places parallel results under their own question and shows a source result only once', () => {
-        const first = message(10, 'user', 'Controlla gli ordini', { agent_run_id: 'run-1' });
-        const second = message(11, 'user', 'Cerca una procedura', { agent_run_id: 'run-2' });
-        const source = { ...completedEvent, type: 'research.source_received', sequence: 1, conversation_id: 4,
-            data: { result_count: 8, result_kind: 'items', execution_id: 31, tool_display_name: 'GESCAT' } };
-        renderThread(<MessageThread conversationId={4} messages={[first, second]} sdkStatus="ready" concurrentSession
-            agentEvents={[source, { ...source, type: 'tool.completed', sequence: 2 },
-                { ...source, run_id: 'run-2', data: { result_count: 1, result_kind: 'documents' } },
-                { ...source, run_id: 'run-2', sequence: 2, conversation_id: 5, data: { result_count: 12, result_kind: 'documents' } }]} />);
-
-        const timelines = screen.getAllByRole('log', { name: 'Attività di ricerca' });
-        expect(within(timelines[0]).getAllByText('Ricevuti 8 risultati')).toHaveLength(1);
-        expect(within(timelines[1]).getByText('Trovato 1 documento')).toBeVisible();
-        expect(screen.queryByText('Trovati 12 documenti')).not.toBeInTheDocument();
+    it('groups parallel calls and removes each one as its result arrives', () => {
+        const user = message(10, 'user', 'Controlla ordini e reso', { agent_run_id: 'run-1' });
+        const first = { ...completedEvent, type: 'tool.started', sequence: 1, conversation_id: 4,
+            data: { tool_kind: 'api', execution_id: 31, tool_display_name: 'Gescat' } };
+        const second = { ...first, sequence: 2, data: { ...first.data, execution_id: 32, tool_kind: 'knowledge' } };
+        const early = { ...first, sequence: 3, type: 'research.source_received',
+            data: { ...first.data, result_count: 8, result_kind: 'items' } };
+        const client = new QueryClient();
+        const renderEvents = (agentEvents: AgentRunEvent[]) => <QueryClientProvider client={client}><MessageThread conversationId={4}
+            messages={[user]} sdkStatus="streaming" activeAgentRunId="run-1" agentEvents={agentEvents} /></QueryClientProvider>;
+        const { rerender } = render(renderEvents([first, second]));
+        expect(screen.getByRole('status')).toHaveTextContent('2 ricerche in parallelo · Gescat e documenti');
+        rerender(renderEvents([first, second, early, { ...early, type: 'tool.completed', sequence: 4 },
+            { ...early, sequence: 5, conversation_id: 5 }]));
+        expect(screen.getByRole('status')).toHaveTextContent('Ricevuti 8 risultati');
+        expect(screen.getByRole('status')).toHaveTextContent('In corso: documenti');
+        expect(screen.getByRole('status')).not.toHaveTextContent('in parallelo');
+        expect(within(screen.getByRole('group', { name: 'Attività di ricerca' })).getAllByRole('button')).toHaveLength(3);
     });
 
-    it('does not force-scroll new findings while the user is reading earlier results', () => {
+    it('shows only five events, preserves the browsing position on new arrivals, and retains the ribbon until reload', () => {
+        const user = message(10, 'user', 'Cerca le fonti', { agent_run_id: 'run-1' });
+        const assistant = message(11, 'assistant', 'Risposta finale', { agent_run_id: 'run-1' });
+        const results = Array.from({ length: 7 }, (_, index): AgentRunEvent => ({
+            ...completedEvent, type: 'research.source_received', sequence: index + 1, conversation_id: 1,
+            data: { execution_id: index + 1, tool_kind: 'api', tool_display_name: `Gescat ${index + 1}` },
+        }));
+        const client = new QueryClient();
+        const renderEvents = (agentEvents: AgentRunEvent[], finished = false) => <QueryClientProvider client={client}>
+            <MessageThread conversationId={1} messages={finished
+                ? [{ ...user, metadata: { ...user.metadata, agent_activity: results } }, assistant] : [user]}
+                sdkStatus={finished ? 'ready' : 'streaming'} activeAgentRunId={finished ? null : 'run-1'} agentEvents={agentEvents} />
+        </QueryClientProvider>;
+        const { rerender } = render(renderEvents(results.slice(0, 6)));
+        const ribbon = () => within(screen.getByRole('group', { name: 'Attività di ricerca' }));
+        expect(ribbon().getAllByRole('button')).toHaveLength(5);
+        expect(ribbon().queryByRole('button', { name: 'API · Gescat 1' })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Eventi di ricerca precedenti' }));
+        expect(ribbon().getByRole('button', { name: 'API · Gescat 1' })).toBeVisible();
+
+        rerender(renderEvents(results));
+        expect(ribbon().getByRole('button', { name: 'API · Gescat 1' })).toBeVisible();
+        rerender(renderEvents([], true));
+        expect(ribbon().getByRole('button', { name: 'API · Gescat 1' })).toBeVisible();
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        const next = screen.getByRole('button', { name: 'Eventi di ricerca successivi' });
+        fireEvent.click(next);
+        fireEvent.click(next);
+        expect(ribbon().getByRole('button', { name: 'API · Gescat 7' })).toBeVisible();
+    });
+
+    it.each([50, 1390])('keeps the chat fixed for new findings at scroll position %i', (scrollTop) => {
         const user = message(10, 'user', 'Informazioni sul reso', { agent_run_id: 'run-1' });
         const client = new QueryClient();
         const { container, rerender } = render(<QueryClientProvider client={client}><MessageThread conversationId={1}
             messages={[user]} sdkStatus="streaming" activeAgentRunId="run-1" agentEvents={[findingEvent]} /></QueryClientProvider>);
         const thread = container.querySelector<HTMLElement>('[data-testid="chat-thread"]')!;
         Object.defineProperties(thread, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 600 } });
-        thread.scrollTop = 50;
+        thread.scrollTop = scrollTop;
         fireEvent.scroll(thread);
         vi.mocked(thread.scrollTo).mockClear();
         rerender(<QueryClientProvider client={client}><MessageThread conversationId={1} messages={[user]} sdkStatus="streaming"
@@ -151,8 +201,8 @@ describe('MessageThread agent activity', () => {
         expect(content).not.toBeNull();
         expect(Array.from(content!.querySelectorAll('[data-role], [data-testid="agent-activity-bar"]')).map((node) => (
             node.getAttribute('data-role') ?? node.getAttribute('data-testid')
-        ))).toEqual(['user', 'agent-activity-bar', 'assistant']);
-        expect(screen.getByTestId('agent-activity-heading')).toHaveTextContent('Risultato pronto');
+        ))).toEqual(['user', 'assistant']);
+        expect(screen.queryByTestId('agent-activity-bar')).not.toBeInTheDocument();
         expect(screen.getByText('La spedizione è stata consegnata.')).toBeInTheDocument();
         expect(screen.queryByTestId('chat-message-11-tool-calls')).not.toBeInTheDocument();
         expect(screen.queryByText('mcp_hubhive_orders_list')).not.toBeInTheDocument();
@@ -192,9 +242,8 @@ describe('MessageThread agent activity', () => {
         expect(Array.from(content!.children).map((node) => (
             node.getAttribute('data-role') ?? node.getAttribute('data-testid')
         ))).toEqual(['user', 'agent-activity-bar']);
-        const timeline = screen.getByRole('log', { name: 'Attività di ricerca' });
-        expect(timeline).toHaveTextContent('Chiamata MCP');
-        expect(timeline).toHaveTextContent('HubHive · shipments-get');
+        expect(screen.getByRole('status')).toHaveTextContent('Chiamata MCP · HubHive · shipments-get');
+        expect(screen.getByRole('button', { name: 'MCP · HubHive' })).toBeInTheDocument();
         expect(screen.getByTestId('agent-activity-bar')).toHaveAttribute('data-state', 'active');
     });
 
@@ -224,9 +273,10 @@ describe('MessageThread agent activity', () => {
             messages={[message(30, 'user', 'Hub e spedizione', { agent_run_id: 'run-1' })]}
             sdkStatus="error" error={new Error('Event stream disconnected')}
             activeAgentRunId="run-1" agentEvents={[started]} />);
-        expect(screen.getByTestId('agent-research-tasks')).toHaveTextContent('Hub?');
         expect(within(screen.getByTestId('agent-activity-bar')).getByRole('status')).toHaveTextContent('Aggiornamenti interrotti');
         expect(screen.getByTestId('chat-thread-error')).toHaveTextContent('Event stream disconnected');
         expect(screen.queryByText('Risultato pronto')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Informazioni sulla risposta' }));
+        expect(screen.getByTestId('agent-research-tasks')).toHaveTextContent('Hub?');
     });
 });

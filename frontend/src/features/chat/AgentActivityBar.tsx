@@ -5,7 +5,7 @@ import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
 import { Badge } from '../../components/ui/badge';
 import { researchTasks, researchTaskCopy } from '../agent/research-tasks';
-import { progressiveCopy, progressiveFindings } from '../agent/progressive-findings';
+import { progressiveCopy, progressiveFindings, type ProgressiveFinding } from '../agent/progressive-findings';
 import type { MessageCitation } from './chat.api';
 import './agent-research-timeline.css';
 import { AgentResearchTasks } from './AgentResearchTasks';
@@ -20,6 +20,8 @@ export interface AgentActivityBarProps {
     instanceId?: string;
     embedded?: boolean;
     footerOnly?: boolean;
+    answered?: boolean;
+    onOpenSource?: (citation: MessageCitation) => void;
     /** Render the answer with the compact activity action in its footer. */
     children?: (activityInfo: ReactNode) => ReactNode;
 }
@@ -45,7 +47,9 @@ export function AgentActivityBar({
     instanceId,
     embedded = false,
     footerOnly = false,
+    onOpenSource,
     children,
+    answered = children !== undefined,
 }: AgentActivityBarProps): ReactNode {
     const { t: translateInterface } = useUiTranslation();
     const [expanded, setExpanded] = useState(false);
@@ -126,12 +130,16 @@ export function AgentActivityBar({
             ? 'active'
             : terminalFailure
                 ? 'failed'
-                : latest?.type === 'run.completed' || latest?.type === 'run.partial' || children !== undefined
+                : latest?.type === 'run.completed' || latest?.type === 'run.partial' || answered
                     ? 'settled'
                     : 'disconnected';
     const percent = activityPercent(latest, likely, completed, state);
     const stage = activityStage(latest, state, locale);
+    const researchEntries = new Map((footerOnly ? researchActivityEntries(events, locale) : [])
+        .map((entry) => [entry.event.sequence, entry]));
     const timelineEvents = events.filter((event) => (
+        researchEntries.has(event.sequence)
+        ||
         (typeof event.message === 'string' && event.message !== '')
         || mcpDebugData(event) !== null
         || kbDebugData(event) !== null
@@ -145,7 +153,7 @@ export function AgentActivityBar({
     // answer exists, so details never disappear during the history handoff.
     const canCollapse = state === 'settled' && children !== undefined && events.length > 0;
     const runId = latest?.run_id ?? timelineId;
-    const compact = canCollapse && (footerOnly || collapsedRunId === runId);
+    const compact = children !== undefined && events.length > 0 && (footerOnly || (canCollapse && collapsedRunId === runId));
     const isModalOpen = modalOpen || (compact && expanded);
     useEffect(() => {
         setCollapsedRunId(null);
@@ -164,7 +172,7 @@ export function AgentActivityBar({
         }
     }, [compact, isModalOpen]);
 
-    if (events.length === 0 && !active && !awaitingConfirmation) return children?.(null) ?? null;
+    if (events.length === 0 && !active && !awaitingConfirmation && !footerOnly) return children?.(null) ?? null;
 
     const renderQuestionBadge = (event: AgentRunEvent | undefined) => {
         if (!event || tasks.length < 2 || event.run_id !== latest?.run_id) return null;
@@ -206,8 +214,9 @@ export function AgentActivityBar({
                             : event.type === 'run.completed' || event.type === 'run.partial'
                                 ? 'settled'
                                 : 'active';
-                    const eventStage = activityStage(event, eventState, locale);
-                    const message = event.message || (event.type === 'research.task' ? eventTask(event)?.question : null);
+                    const entry = researchEntries.get(event.sequence);
+                    const eventStage = entry ?? activityStage(event, eventState, locale);
+                    const message = entry?.detail || event.message || (event.type === 'research.task' ? eventTask(event)?.question : null);
 
                     return (
                         <li
@@ -223,6 +232,7 @@ export function AgentActivityBar({
                                     {event.created_at && <time dateTime={event.created_at}>{eventTime(event.created_at, locale)}</time>}
                                 </div>
                                 {message && <span className="agent-activity-event-message">{message}</span>}
+                                {entry && <ResearchFindingDetails findings={entry.findings} locale={locale} onOpenSource={onOpenSource} />}
                                 {debug && (
                                     <details className="agent-mcp-debug" data-testid={`agent-mcp-debug-${event.sequence}`}>
                                         <summary>
@@ -496,108 +506,77 @@ const inlineEventTypes = new Set([
     'tool.started', 'tool.completed', 'tool.failed', 'synthesis.started',
 ]);
 
-export function hasInlineResearch(events: AgentRunEvent[]): boolean {
-    return events.some((event) => inlineEventTypes.has(event.type));
+export interface ResearchActivityEntry extends ActivityStage {
+    event: AgentRunEvent;
+    label: string;
+    findings: ProgressiveFinding[];
 }
 
-export function AgentResearchTimeline({ events, active, paused, answered, onOpenSource, onCancel, onContinue }: {
-    events: AgentRunEvent[];
-    active: boolean;
-    paused: boolean;
-    answered: boolean;
-    onOpenSource?: (citation: MessageCitation) => void;
-    onCancel?: () => void;
-    onContinue?: () => void;
-}): ReactNode {
-    const latest = events.at(-1);
-    const italian = latest?.locale.toLowerCase().startsWith('it') ?? false;
-    const locale = italian ? 'it' : 'en';
-    const title = italian ? 'Attività di ricerca' : 'Research activity';
-    const terminal = latest?.type;
-    const state: ActivityState = paused ? 'confirmation'
-        : terminal === 'run.failed' || terminal === 'run.cancelled' ? 'failed'
-            : terminal === 'run.completed' || terminal === 'run.partial' ? 'settled'
-                : active ? 'active' : answered ? 'settled' : 'disconnected';
-    const status = state === 'active' ? (italian ? 'In corso' : 'In progress')
-        : state === 'settled' && terminal === 'run.partial' ? (italian ? 'Risultato parziale' : 'Partial result')
-            : state === 'settled' ? (italian ? 'Completata' : 'Completed') : activityStage(latest, state, locale).title;
+export function researchActivityEntries(events: AgentRunEvent[], locale: 'it' | 'en'): ResearchActivityEntry[] {
+    const italian = locale === 'it';
     const tasks = researchTasks(events);
-    const findingCopy = progressiveCopy(locale, 'researching');
     const findings = new Map(progressiveFindings(events).map((finding) => [finding.id, finding]));
     const announced = new Set<string>();
     const earlyExecutions = new Set(events.filter((event) => event.type === 'research.source_received')
         .map((event) => event.data.execution_id));
-    const rows = events.filter((event) => inlineEventTypes.has(event.type)
-        && !(event.type === 'tool.completed' && event.data.execution_id != null && earlyExecutions.has(event.data.execution_id)));
-    const currentSequence = state === 'active' ? rows.at(-1)?.sequence : undefined;
+    return events.flatMap((event) => {
+        if (!inlineEventTypes.has(event.type)
+            || (event.type === 'tool.completed' && event.data.execution_id != null && earlyExecutions.has(event.data.execution_id))) {
+            return [];
+        }
+        const eventFindings = progressiveFindings([event]).flatMap(({ id }) => {
+            const finding = findings.get(id);
+            if (!finding || announced.has(id)) return [];
+            announced.add(id);
+            return [finding];
+        });
+        if (event.type === 'research.findings' && eventFindings.length === 0) return [];
+        const stage = researchTimelineStage(event, locale);
+        const task = tasks.find(({ id }) => id === event.data.research_flow_id);
+        const name = toolNameFor(event);
+        let label = event.type === 'research.planned' ? (italian ? 'Piano' : 'Plan') : stage.title;
+        let kind = stage.kind;
+        if (event.type === 'tool.started' || event.type === 'tool.completed' || event.type === 'research.source_received') {
+            const toolKind = event.data.result_kind === 'documents' ? 'knowledge' : toolKindFor(event);
+            if (toolKind === 'mcp' || toolKind === 'api') {
+                label = [toolKind.toUpperCase(), stringValue(event.data.mcp_server_name) ?? name].filter(Boolean).join(' · ');
+                kind = toolKind;
+            } else if (event.type === 'tool.started') {
+                label = italian ? 'Cerca KB' : 'Search KB';
+            } else {
+                kind = 'documents';
+            }
+        }
+        if (eventFindings.length > 0) {
+            label = (italian ? 'Fonte' : 'Source') + ' · ' + eventFindings[0].citation.title;
+            kind = 'documents';
+        }
+        if (event.type === 'retrieval.started') label = italian ? 'Cerca fonti' : 'Find sources';
+        if (event.type === 'synthesis.started') label = italian ? 'Sintesi' : 'Synthesis';
+        const detail = event.type === 'tool.started'
+            ? [stage.detail, stringValue(event.data.purpose) ?? task?.question].filter(Boolean).join(' · ')
+            : event.type === 'research.task' ? task?.question ?? stage.detail : stage.detail;
 
-    return (
-        <section className="agent-research-timeline" data-testid="agent-activity-bar" aria-label={title} data-state={state}>
-            <span className="agent-research-timeline-avatar" aria-hidden="true"><Icon.Activity size={19} /></span>
-            <div className="agent-research-timeline-body">
-                <header className="agent-research-timeline-header">
-                    <strong>{title}</strong>
-                    <span className="agent-research-timeline-status" role="status">{status}</span>
-                </header>
-                <div role="log" aria-label={title} aria-relevant="additions">
-                    <ol className="agent-research-timeline-events">
-                        {rows.map((event) => {
-                            const eventFindings = progressiveFindings([event]).flatMap(({ id }) => {
-                                const finding = findings.get(id);
-                                if (!finding || announced.has(id)) return [];
-                                announced.add(id);
-                                return [finding];
-                            });
-                            if (event.type === 'research.findings' && eventFindings.length === 0) return null;
-                            const task = tasks.find(({ id }) => id === event.data.research_flow_id);
-                            const stage = researchTimelineStage(event, locale);
-                            const detail = event.type === 'tool.started'
-                                ? [stage.detail, stringValue(event.data.purpose) ?? task?.question].filter(Boolean).join(' · ')
-                                : event.type === 'research.task' ? task?.question : stage.detail;
-                            const result = ['research.source_received', 'research.findings', 'tool.completed', 'retrieval.completed'].includes(event.type);
-                            return (
-                                <li key={event.sequence} className="agent-research-timeline-event" data-result={result || undefined}
-                                    data-current={(event.sequence === currentSequence && event.type === 'synthesis.started') || undefined}>
-                                    <span className="agent-research-timeline-icon" aria-hidden="true">{stageIcon(stage.kind, 15)}</span>
-                                    <div className="agent-research-timeline-entry">
-                                        <div className="agent-research-timeline-entry-heading">
-                                            <strong>{stage.title}</strong>
-                                            {event.created_at && <time dateTime={event.created_at}>{eventTime(event.created_at, locale)}</time>}
-                                        </div>
-                                        {event.type === 'research.planned' && tasks.length > 1
-                                            ? <AgentResearchTasks tasks={tasks} locale={locale} />
-                                            : detail && event.type !== 'research.findings' && <p>{detail}</p>}
-                                        {eventFindings.map((finding) => (
-                                            <div className="agent-research-timeline-finding" key={finding.id}>
-                                                <p>{finding.text}</p>
-                                                {onOpenSource ? <Button variant="secondary" size="sm" leadingIcon={<Icon.File size={14} />}
-                                                    aria-label={`${findingCopy.source}: ${finding.citation.title}`}
-                                                    onClick={() => onOpenSource(finding.citation)}>{finding.citation.title}</Button>
-                                                    : <span>{finding.citation.title}</span>}
-                                                <details><summary>{findingCopy.quote}</summary><blockquote>{finding.quote}</blockquote></details>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </li>
-                            );
-                        })}
-                    </ol>
-                </div>
-                {(active || paused) && <div className="agent-research-timeline-actions">
-                    {active && latest?.can_cancel !== false && onCancel && (
-                        <Button variant="secondary" size="sm" data-testid="agent-activity-cancel" onClick={onCancel}>
-                            {italian ? 'Annulla' : 'Cancel'}
-                        </Button>
-                    )}
-                    {paused && onContinue && (
-                        <Button variant="primary" size="sm" data-testid="agent-activity-continue" onClick={onContinue}>
-                            {italian ? 'Continua la ricerca' : 'Continue search'}
-                        </Button>
-                    )}
-                </div>}
-            </div>
-        </section>
-    );
+        return [{ ...stage, event, kind, label, detail, findings: eventFindings }];
+    });
+}
+
+export function ResearchFindingDetails({ findings, locale, onOpenSource }: {
+    findings: ProgressiveFinding[];
+    locale: 'it' | 'en';
+    onOpenSource?: (citation: MessageCitation) => void;
+}): ReactNode {
+    const copy = progressiveCopy(locale, 'researching');
+    return findings.map((finding) => (
+        <div className="agent-research-finding" key={finding.id}>
+            <p>{finding.text}</p>
+            {onOpenSource ? <Button variant="secondary" size="sm" leadingIcon={<Icon.File size={14} />}
+                aria-label={`${copy.source}: ${finding.citation.title}`}
+                onClick={() => onOpenSource(finding.citation)}>{finding.citation.title}</Button>
+                : <span>{finding.citation.title}</span>}
+            <details><summary>{copy.quote}</summary><blockquote>{finding.quote}</blockquote></details>
+        </div>
+    ));
 }
 
 function researchTimelineStage(event: AgentRunEvent, locale: 'it' | 'en'): ActivityStage {
@@ -641,7 +620,7 @@ function activityPercent(
     return 8;
 }
 
-function activityStage(
+export function activityStage(
     event: AgentRunEvent | undefined,
     state: ActivityState,
     locale: 'it' | 'en',
@@ -783,7 +762,7 @@ function activityStage(
     };
 }
 
-function stageIcon(kind: ActivityStageKind, size = 16): ReactNode {
+export function stageIcon(kind: ActivityStageKind, size = 16): ReactNode {
     if (kind === 'documents') return <Icon.Search size={size} />;
     if (kind === 'planning' || kind === 'analyzing') return <Icon.Brain size={size} />;
     if (kind === 'api') return <Icon.Api size={size} />;
@@ -813,7 +792,7 @@ function kbQueryDetail(event: AgentRunEvent | undefined, italian: boolean): stri
     return italian ? 'tutti i documenti' : 'all documents';
 }
 
-function toolNameFor(event: AgentRunEvent | undefined): string {
+export function toolNameFor(event: AgentRunEvent | undefined): string {
     const name = stringValue(event?.data.mcp_tool_name)
         ?? stringValue(event?.data.tool_display_name)
         ?? stringValue(event?.message_params.tool)

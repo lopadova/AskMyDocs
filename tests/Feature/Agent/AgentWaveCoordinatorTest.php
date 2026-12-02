@@ -107,6 +107,9 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertSame(2, $run->fresh()->counters_json['physical_calls']);
         $this->assertCount(4, $outcome->completedActions);
         $this->assertSame(1, AgentRun::query()->count(), 'Subquestions must not spawn autonomous research runs.');
+        $started = $run->events()->where('type', 'tool.started')->orderBy('sequence')->get()
+            ->map(fn ($event) => data_get($event->payload_json, 'data.execution_id'))->all();
+        $this->assertSame($run->toolExecutions()->orderBy('logical_index')->pluck('id')->all(), $started);
     }
 
     public function test_session_research_counts_the_longest_dependency_chain_after_the_old_time_limit(): void
@@ -684,8 +687,6 @@ final class AgentWaveCoordinatorTest extends TestCase
 
     private function context(AgentRun $run): AgentExecutionContext
     {
-        return AgentExecutionContext::fromArray(['run_id' => $run->run_id, 'tenant_id' => $run->tenant_id,
-            'project_key' => $run->project_key, 'channel' => $run->channel, 'actor_type' => $run->actor_type,
-            'actor_id' => $run->actor_id, 'locale' => $run->locale, 'timezone' => $run->timezone]);
+        return AgentExecutionContext::fromArray($run->toArray());
     }
 }

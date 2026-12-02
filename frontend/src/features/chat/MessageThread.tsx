@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useUiTranslation } from '../../lib/ui-locale';
 import { MessageBubble } from './MessageBubble';
-import { AgentActivityBar, AgentResearchTimeline, hasInlineResearch } from './AgentActivityBar';
+import { AgentActivityBar } from './AgentActivityBar';
+import { AgentResearchRibbon } from './AgentResearchRibbon';
 import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
 import { EditorialArtwork } from '../../components/editorial/EditorialArtwork';
@@ -127,6 +128,19 @@ export function MessageThread({
 }: MessageThreadProps): ReactNode {
     const { t } = useUiTranslation();
     const threadRef = useRef<HTMLDivElement>(null);
+    const [observed, setObserved] = useState<{ conversationId: number | null; runs: Set<string> }>(
+        () => ({ conversationId, runs: new Set() }),
+    );
+    useEffect(() => {
+        setObserved((previous) => {
+            const sameConversation = previous.conversationId === conversationId;
+            const runs = sameConversation ? new Set(previous.runs) : new Set<string>();
+            for (const event of agentEvents) {
+                if (event.conversation_id == null || event.conversation_id === conversationId) runs.add(event.run_id);
+            }
+            return sameConversation && runs.size === previous.runs.size ? previous : { conversationId, runs };
+        });
+    }, [agentEvents, conversationId]);
 
     // Stream-aware auto-scroll trigger. During token-by-token streaming
     // the assistant message accretes text inside the SAME message
@@ -178,8 +192,6 @@ export function MessageThread({
         sdkStatus,
         totalTextLength,
         isStreaming,
-        agentEvents.length,
-        agentEvents.at(-1)?.sequence,
     ]);
 
     const state = mapStatusToDataState({
@@ -250,6 +262,7 @@ export function MessageThread({
                         }
                     }
                     const eventsByRun = new Map<string, Map<number, AgentRunEvent>>();
+                    const liveRuns = new Set(observed.conversationId === conversationId ? observed.runs : []);
                     const finalRuns = new Set<string>();
                     const questionsByRun = new Map<string, RenderableMessage>();
                     const record = (event: AgentRunEvent) => {
@@ -265,8 +278,12 @@ export function MessageThread({
                         if (message.role === 'assistant' && !(message.metadata as MessageMetadata | null | undefined)?.session_interim) finalRuns.add(runId);
                         getAgentActivity(message).filter((event) => event.run_id === runId).forEach(record);
                     }
-                    agentEvents.forEach(record);
-                    const orphanTimelines = new Set<string>();
+                    for (const event of agentEvents) {
+                        if (event.conversation_id != null && event.conversation_id !== conversationId) continue;
+                        liveRuns.add(event.run_id);
+                        record(event);
+                    }
+                    const orphanRibbons = new Set<string>();
 
                     return messages.map((m, i) => {
                         const isLast = i === messages.length - 1;
@@ -305,18 +322,27 @@ export function MessageThread({
                         const runActive = isCurrentRun && (concurrentSession ? !sessionRun?.confirmation : isStreaming);
                         const events = [...(messageRunId ? eventsByRun.get(messageRunId)?.values() ?? [] : [])]
                             .sort((a, b) => a.sequence - b.sequence);
-                        const hasInline = hasInlineResearch(events);
                         const hasFinalAnswer = messageRunId !== null && finalRuns.has(messageRunId);
-                        const renderBeforeAnswer = hasInline && messageRunId !== null && m.role === 'assistant'
-                            && !questionsByRun.has(messageRunId) && !orphanTimelines.has(messageRunId);
-                        if (renderBeforeAnswer) orphanTimelines.add(messageRunId);
-                        const timeline = hasInline && (renderBeforeAnswer || (messageRunId !== null && questionsByRun.get(messageRunId) === m))
-                            ? <AgentResearchTimeline events={events} active={runActive} paused={runPaused} answered={hasFinalAnswer}
-                                onOpenSource={onOpenSource} onCancel={() => onCancelAgent?.(sessionRun?.run_id)}
-                                onContinue={() => onContinueAgent?.(sessionRun?.run_id)} />
-                            : null;
-                        const showLiveActivityAfterMessage = m.role === 'user' && isCurrentRun && !hasInline && !hasFinalAnswer
-                            && (runActive || runPaused || events.length > 0);
+                        const activity = events.length > 0 ? events : persistedActivity;
+                        const showLive = messageRunId !== null && (isCurrentRun || (liveRuns.has(messageRunId) && events.length > 0));
+                        const renderBeforeAnswer = showLive && messageRunId !== null && m.role === 'assistant'
+                            && !questionsByRun.has(messageRunId) && !orphanRibbons.has(messageRunId);
+                        if (renderBeforeAnswer) orphanRibbons.add(messageRunId);
+                        const showUnderQuestion = m.role === 'user' && showLive;
+                        const renderRibbon = (information?: ReactNode) => (
+                            <AgentResearchRibbon key={messageRunId} events={events} active={runActive} paused={runPaused}
+                                answered={hasFinalAnswer} information={information} onOpenSource={onOpenSource}
+                                onCancel={onCancelAgent && (() => onCancelAgent(sessionRun?.run_id))}
+                                onContinue={onContinueAgent && (() => onContinueAgent(sessionRun?.run_id))} />
+                        );
+                        const withHistory = (render: (information: ReactNode) => ReactNode) => (
+                            <AgentActivityBar events={activity} active={!hasFinalAnswer && runActive}
+                                awaitingConfirmation={!hasFinalAnswer && runPaused} answered={hasFinalAnswer || m.role === 'assistant'}
+                                onCancel={noop} onContinue={noop} instanceId={`message-${String(mid)}`}
+                                onOpenSource={onOpenSource} footerOnly>
+                                {render}
+                            </AgentActivityBar>
+                        );
 
                         const renderMessage = (activityInfo: ReactNode = null) => (
                             <MessageBubble
@@ -337,7 +363,7 @@ export function MessageThread({
 
                         return (
                             <Fragment key={getMessageId(m)}>
-                                {renderBeforeAnswer && timeline}
+                                {renderBeforeAnswer && renderRibbon()}
                                 {(metadata?.session_interim || originalQuestion) && m.role === 'assistant' && (
                                     <p className="chat-reply-context">
                                         {metadata?.session_interim && (t('Verified so far'))}
@@ -345,32 +371,11 @@ export function MessageThread({
                                         {originalQuestion && getTextContent(originalQuestion)}
                                     </p>
                                 )}
-                                {persistedActivity.length > 0 ? (
-                                    <AgentActivityBar
-                                        events={persistedActivity}
-                                        active={false}
-                                        awaitingConfirmation={false}
-                                        onCancel={noop}
-                                        onContinue={noop}
-                                        instanceId={`message-${String(mid)}`}
-                                        embedded
-                                        footerOnly={hasInline}
-                                    >
-                                        {renderMessage}
-                                    </AgentActivityBar>
-                                ) : renderMessage()}
-                                {m.role === 'user' && timeline}
-                                {showLiveActivityAfterMessage && (
-                                    <AgentActivityBar
-                                        events={events}
-                                        active={runActive}
-                                        awaitingConfirmation={runPaused}
-                                        onCancel={() => onCancelAgent?.(sessionRun?.run_id)}
-                                        onContinue={() => onContinueAgent?.(sessionRun?.run_id)}
-                                        instanceId={`run-${messageRunId}`}
-                                        embedded
-                                    />
-                                )}
+                                {m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
+                                    ? withHistory(renderMessage) : renderMessage()}
+                                {showUnderQuestion && withHistory((information) => renderRibbon(hasFinalAnswer ? undefined : information))}
+                                {m.role === 'user' && !showUnderQuestion && !hasFinalAnswer && activity.length > 0
+                                    && withHistory((information) => <div className="agent-research-history-only">{information}</div>)}
                             </Fragment>
                         );
                     });

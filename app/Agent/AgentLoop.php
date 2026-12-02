@@ -774,6 +774,7 @@ final readonly class AgentLoop
             [
                 'tool' => $tool->name,
                 'action_id' => $action->id,
+                'execution_id' => $execution->id,
                 'purpose' => $action->purpose,
             ] + AgentResearchProgress::toolDetails($tool),
             $this->progress($budget, $plan),
