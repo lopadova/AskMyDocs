@@ -173,7 +173,7 @@ final class ApiToolContinuationTest extends TestCase
 
         // Use the actual executor and task closures; test mode executes each worker
         // inline while retaining the same registration and continuation contracts.
-        $outcome = app(\App\Agent\AgentLoop::class)->run($agent, $context);
+        $outcome = app(\App\Agent\AgentLoop::class)->run($agent, AgentExecutionContext::fromRun($agent));
         $fresh = $agent->fresh();
         $this->assertSame('waiting_api_tool', $outcome->decision, (string) $outcome->stopReason);
         $this->assertSame('waiting_api_tool', $fresh->status);

@@ -11,6 +11,7 @@ export interface AgentProgress {
 
 export interface AgentRunEvent {
     run_id: string;
+    conversation_id?: number | null;
     sequence: number;
     type: string;
     phase: string | null;
@@ -55,7 +56,7 @@ export interface ConsumeAgentRunOptions {
     maxConnections?: number;
     initialSequence?: number;
     reconnectDelayMs?: number;
-    waitForUpdate?: (signal: AbortSignal) => Promise<void>;
+    waitForUpdate?: (signal: AbortSignal, afterSequence: number) => Promise<void>;
     skipResumedConfirmations?: boolean;
 }
 
@@ -116,7 +117,7 @@ export async function consumeAgentRun(options: ConsumeAgentRunOptions): Promise<
                 }
                 throwIfAborted(controller.signal);
                 if (!page.has_more) {
-                    if (options.waitForUpdate) await options.waitForUpdate(controller.signal);
+                    if (options.waitForUpdate) await options.waitForUpdate(controller.signal, lastSequence);
                     else await reconnectDelay(3_000, controller.signal);
                 }
                 // Short replay requests may follow long jobs for hours. The SSE

@@ -29,7 +29,7 @@ final readonly class AgentTurnContextBuilder
         $memory = app(\App\Services\Chat\Reasoning\ConversationReasoning::class);
         $owner = $memory->runOwner($run);
         if ($memory->enabled() && $owner !== null) {
-            $context = AgentExecutionContext::fromArray($run->only(['run_id', 'tenant_id', 'project_key', 'channel', 'actor_type', 'actor_id', 'locale', 'timezone']));
+            $context = AgentExecutionContext::fromRun($run);
             $filters = app(AgentRetrievalFiltersFactory::class)->forRun($run, $context);
             $turn = $memory->runTurn($run);
             $tools = app(\App\Agent\Tools\AgentLiveSourceSelection::class)->apply(app(\App\Agent\Tools\AgentToolRegistry::class)->forContext($context, $run->user, [], is_string(data_get($run->input_json, 'pact_task_id'))), data_get($run->input_json, 'live_sources'));

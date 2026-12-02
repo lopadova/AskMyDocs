@@ -32,7 +32,7 @@ final readonly class AgentEventLog
                 $cursor = max($cursor, (int) $run->last_sequence) + 1;
                 $copy = $this->messages->format($run->locale, $type);
                 $events[] = [
-                    'run_id' => $run->run_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
+                    'run_id' => $run->run_id, 'conversation_id' => $run->conversation_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
                     ...$copy, 'progress' => null, 'can_cancel' => false,
                     'data' => ['status_snapshot' => true, 'requested_extension' => data_get($run->budget_json, 'requested_extension')],
                     'created_at' => $run->updated_at?->toIso8601String(),

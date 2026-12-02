@@ -34,6 +34,12 @@ interface SessionRunWatch {
     onError?: (error: Error) => void;
 }
 
+function retainActivity(messages: Message[], events: AgentRunEvent[]): Message[] {
+    const runId = events.at(-1)?.run_id;
+    return messages.map((message) => message.role === 'user' && message.metadata?.agent_run_id === runId
+        ? { ...message, metadata: { ...message.metadata, agent_activity: events } } : message);
+}
+
 const terminalStatuses = ['completed', 'partial', 'failed', 'cancelled'];
 
 export interface AgentChatState {
@@ -319,14 +325,14 @@ export class AgentChatSession {
             initialSequence: watch.sequence,
             signal: controller.signal,
             open: (after, signal) => this.fetchEvents(watch.run.events_url, after, signal),
-            waitForUpdate: (signal) => waitForAgentUpdate(watch.run.run_id, signal),
+            waitForUpdate: (signal, afterSequence) => waitForAgentUpdate(watch.run.run_id, signal, afterSequence),
             skipResumedConfirmations: true,
             onEvent: (event) => {
                 watch.sequence = event.sequence;
-                this.store.setState(({ events }) => {
+                this.store.setState(({ events, messages }) => {
                     const others = events.filter((item) => item.run_id !== event.run_id && this.sessionWatches.has(item.run_id));
-                    const turnEvents = events.filter((item) => item.run_id === event.run_id).slice(-79);
-                    return { events: [...others, ...turnEvents, event] };
+                    const turnEvents = [...events.filter((item) => item.run_id === event.run_id), event];
+                    return { events: [...others, ...turnEvents], messages: retainActivity(messages, turnEvents) };
                 });
                 if (event.type === 'research.queued' && event.data.interim_reply === true) void this.refreshSessionHistory();
             },
@@ -385,18 +391,10 @@ export class AgentChatSession {
         this.sequence = Math.max(this.sequence, event.sequence);
         this.store.setState((state) => {
             if (state.events.some((item) => item.sequence === event.sequence)) return state;
-            const next = [...state.events, event];
-            const details = new Set(next.filter((item) => !item.type.startsWith('research.')).slice(-50).map((item) => item.sequence));
-            const events = next.filter((item) => item.type.startsWith('research.') || details.has(item.sequence));
-            // Keep interrupted findings attached to their turn when a new turn
-            // clears the live event buffer. The server log is durable on reload.
-            if (events.some((item) => item.type === 'research.findings')
-                && (event.type === 'research.findings' || event.type.startsWith('run.'))) {
-                return { events, messages: state.messages.map((message) => message.role === 'user'
-                    && message.metadata?.agent_run_id === event.run_id
-                    ? { ...message, metadata: { ...message.metadata, agent_activity: events } } : message) };
-            }
-            return { events };
+            const events = [...state.events, event];
+            // Retain the activity if a new turn clears the live buffer before
+            // history reconciliation, including interrupted turns.
+            return { events, messages: retainActivity(state.messages, events) };
         });
     };
 
@@ -406,7 +404,7 @@ export class AgentChatSession {
             signal: controller.signal,
             open: (after, signal) => this.fetchEvents(run.events_url, after, signal),
             onEvent: (event) => { if (!this.disposed && generation === this.generation) this.recordEvent(event); },
-            waitForUpdate: (signal) => waitForAgentUpdate(run.run_id, signal),
+            waitForUpdate: (signal, afterSequence) => waitForAgentUpdate(run.run_id, signal, afterSequence),
         });
         await this.settle(result, generation, options);
     }
@@ -463,7 +461,7 @@ export class AgentChatSession {
         this.inFlight = false;
         this.refreshing = false;
         this.store.setState({ status: 'ready', activeRun: null, confirmation: null });
-        if (run) void this.cancel(run);
+        if (run) void this.cancel(run).then(() => this.refreshSessionHistory());
     };
 
     private cancel(run: AgentRunReference): Promise<void> {

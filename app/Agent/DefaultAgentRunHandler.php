@@ -79,7 +79,7 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
             return;
         }
 
-        $context = $this->context($run);
+        $context = AgentExecutionContext::fromRun($run);
         try {
             $context->assertMatches($run);
             app(\App\Pact\Native\TaskAccess::class)->assertRun($run);
@@ -379,20 +379,6 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
         return $context === []
             ? null
             : json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    }
-
-    private function context(AgentRun $run): AgentExecutionContext
-    {
-        return AgentExecutionContext::fromArray([
-            'run_id' => $run->run_id,
-            'tenant_id' => $run->tenant_id,
-            'project_key' => $run->project_key,
-            'channel' => $run->channel,
-            'actor_type' => $run->actor_type,
-            'actor_id' => $run->actor_id,
-            'locale' => $run->locale,
-            'timezone' => $run->timezone,
-        ]);
     }
 
     private function errorCode(Throwable $exception): string

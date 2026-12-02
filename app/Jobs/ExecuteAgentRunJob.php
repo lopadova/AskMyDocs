@@ -32,6 +32,7 @@ final class ExecuteAgentRunJob implements ShouldQueue
         public readonly string $tenantId,
         public readonly ?string $diagnosticQueueSpanId = null,
         public readonly ?string $sessionStage = null,
+        public readonly ?int $conversationId = null,
     ) {
         $this->timeout = max(30, (int) config('agent.job_timeout_seconds', 120));
         $this->onQueue((string) config('agent.queue', 'agent'));
@@ -59,7 +60,10 @@ final class ExecuteAgentRunJob implements ShouldQueue
 
         try {
             $tenants->set($this->tenantId);
-            $context = $this->context($run);
+            $context = AgentExecutionContext::fromRun($run);
+            if (($this->conversationId ?? null) !== null && $this->conversationId !== $context->conversationId) {
+                throw new \DomainException('agent_run_context_mismatch');
+            }
             $context->assertMatches($run);
             $context->activate();
             Auth::forgetGuards();
@@ -70,7 +74,10 @@ final class ExecuteAgentRunJob implements ShouldQueue
             \Illuminate\Support\Facades\Context::scope(
                 fn () => app(\App\Agent\AgentRunDeadline::class)->within($run, $workerStartedAt, $this->timeout,
                     fn () => $handler->handle($run)),
-                hidden: ['agent.session_stage' => $this->sessionStage ?? null],
+                hidden: [
+                    'agent.session_stage' => $this->sessionStage ?? null,
+                    'agent.conversation_id' => $context->conversationId,
+                ],
             );
             $diagnostics->end($run, $span);
         } catch (\Throwable $exception) {
@@ -95,7 +102,8 @@ final class ExecuteAgentRunJob implements ShouldQueue
         } catch (\Throwable) {
             return;
         }
-        if ($run === null || (($this->sessionStage ?? null) !== null && $this->sessionStage !== $run->sessionDeliveryStage())) {
+        if ($run === null || (($this->conversationId ?? null) !== null && $this->conversationId !== $run->conversation_id)
+            || (($this->sessionStage ?? null) !== null && $this->sessionStage !== $run->sessionDeliveryStage())) {
             return;
         }
 
@@ -124,6 +132,7 @@ final class ExecuteAgentRunJob implements ShouldQueue
                 // A duplicate delivery may fail after another worker completed
                 // the run or persisted a valid interaction handoff.
                 if ($run === null || ! in_array($run->status, [AgentRun::STATUS_QUEUED, AgentRun::STATUS_RUNNING], true)
+                    || (($this->conversationId ?? null) !== null && $this->conversationId !== $run->conversation_id)
                     || (($this->sessionStage ?? null) !== null && $this->sessionStage !== $run->sessionDeliveryStage())) {
                     return;
                 }
@@ -142,19 +151,5 @@ final class ExecuteAgentRunJob implements ShouldQueue
         } finally {
             app(\App\Agent\AgentSessionResearch::class)->startNext($run);
         }
-    }
-
-    private function context(AgentRun $run): AgentExecutionContext
-    {
-        return AgentExecutionContext::fromArray([
-            'run_id' => $run->run_id,
-            'tenant_id' => $run->tenant_id,
-            'project_key' => $run->project_key,
-            'channel' => $run->channel,
-            'actor_type' => $run->actor_type,
-            'actor_id' => $run->actor_id,
-            'locale' => $run->locale,
-            'timezone' => $run->timezone,
-        ]);
     }
 }

@@ -1,8 +1,7 @@
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { useUiTranslation } from '../../lib/ui-locale';
 import { MessageBubble } from './MessageBubble';
-import { AgentActivityBar } from './AgentActivityBar';
-import { ProgressiveAnswer } from './ProgressiveAnswer';
+import { AgentActivityBar, AgentResearchTimeline, hasInlineResearch } from './AgentActivityBar';
 import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
 import { EditorialArtwork } from '../../components/editorial/EditorialArtwork';
@@ -250,9 +249,24 @@ export function MessageThread({
                             break;
                         }
                     }
-                    const activeRunHasPersistedActivity = activeAgentRunId !== null && messages.some((message) => (
-                        message.role === 'assistant' && getAgentRunId(message) === activeAgentRunId && getAgentActivity(message).length > 0
-                    ));
+                    const eventsByRun = new Map<string, Map<number, AgentRunEvent>>();
+                    const finalRuns = new Set<string>();
+                    const questionsByRun = new Map<string, RenderableMessage>();
+                    const record = (event: AgentRunEvent) => {
+                        if (event.conversation_id != null && event.conversation_id !== conversationId) return;
+                        const events = eventsByRun.get(event.run_id) ?? new Map<number, AgentRunEvent>();
+                        events.set(event.sequence, event);
+                        eventsByRun.set(event.run_id, events);
+                    };
+                    for (const message of messages) {
+                        const runId = getAgentRunId(message);
+                        if (!runId) continue;
+                        if (message.role === 'user') questionsByRun.set(runId, message);
+                        if (message.role === 'assistant' && !(message.metadata as MessageMetadata | null | undefined)?.session_interim) finalRuns.add(runId);
+                        getAgentActivity(message).filter((event) => event.run_id === runId).forEach(record);
+                    }
+                    agentEvents.forEach(record);
+                    const orphanTimelines = new Set<string>();
 
                     return messages.map((m, i) => {
                         const isLast = i === messages.length - 1;
@@ -286,17 +300,23 @@ export function MessageThread({
                         const persistedActivity = m.role === 'assistant' ? getAgentActivity(m) : [];
                         const messageRunId = getAgentRunId(m);
                         const sessionRun = sessionRuns.find((run) => run.run_id === messageRunId);
-                        const runActive = concurrentSession ? Boolean(sessionRun && !sessionRun.confirmation) : isStreaming;
-                        const runPaused = concurrentSession ? Boolean(sessionRun?.confirmation) : awaitingAgentConfirmation;
-                        const hasFinalAnswer = messageRunId !== null && messages.some((message) => message.role === 'assistant'
-                            && getAgentRunId(message) === messageRunId);
-                        const findingEvents = m.role !== 'user' || messageRunId === null ? [] : [...new Map([
-                            ...getAgentActivity(m), ...agentEvents.filter((event) => event.run_id === messageRunId),
-                        ].map((event) => [event.sequence, event])).values()].sort((a, b) => a.sequence - b.sequence);
-                        const showLiveActivityAfterMessage = m.role === 'user'
-                            && (concurrentSession ? sessionRun !== undefined : (
-                                activeAgentRunId !== null && messageRunId === activeAgentRunId && !activeRunHasPersistedActivity
-                                && (isStreaming || awaitingAgentConfirmation || agentEvents.length > 0)));
+                        const isCurrentRun = messageRunId !== null && (concurrentSession ? sessionRun !== undefined : messageRunId === activeAgentRunId);
+                        const runPaused = isCurrentRun && (concurrentSession ? Boolean(sessionRun?.confirmation) : awaitingAgentConfirmation);
+                        const runActive = isCurrentRun && (concurrentSession ? !sessionRun?.confirmation : isStreaming);
+                        const events = [...(messageRunId ? eventsByRun.get(messageRunId)?.values() ?? [] : [])]
+                            .sort((a, b) => a.sequence - b.sequence);
+                        const hasInline = hasInlineResearch(events);
+                        const hasFinalAnswer = messageRunId !== null && finalRuns.has(messageRunId);
+                        const renderBeforeAnswer = hasInline && messageRunId !== null && m.role === 'assistant'
+                            && !questionsByRun.has(messageRunId) && !orphanTimelines.has(messageRunId);
+                        if (renderBeforeAnswer) orphanTimelines.add(messageRunId);
+                        const timeline = hasInline && (renderBeforeAnswer || (messageRunId !== null && questionsByRun.get(messageRunId) === m))
+                            ? <AgentResearchTimeline events={events} active={runActive} paused={runPaused} answered={hasFinalAnswer}
+                                onOpenSource={onOpenSource} onCancel={() => onCancelAgent?.(sessionRun?.run_id)}
+                                onContinue={() => onContinueAgent?.(sessionRun?.run_id)} />
+                            : null;
+                        const showLiveActivityAfterMessage = m.role === 'user' && isCurrentRun && !hasInline && !hasFinalAnswer
+                            && (runActive || runPaused || events.length > 0);
 
                         const renderMessage = (activityInfo: ReactNode = null) => (
                             <MessageBubble
@@ -317,6 +337,7 @@ export function MessageThread({
 
                         return (
                             <Fragment key={getMessageId(m)}>
+                                {renderBeforeAnswer && timeline}
                                 {(metadata?.session_interim || originalQuestion) && m.role === 'assistant' && (
                                     <p className="chat-reply-context">
                                         {metadata?.session_interim && (t('Verified so far'))}
@@ -333,16 +354,15 @@ export function MessageThread({
                                         onContinue={noop}
                                         instanceId={`message-${String(mid)}`}
                                         embedded
+                                        footerOnly={hasInline}
                                     >
                                         {renderMessage}
                                     </AgentActivityBar>
                                 ) : renderMessage()}
-                                {!concurrentSession && m.role === 'user' && !hasFinalAnswer && <ProgressiveAnswer events={findingEvents}
-                                    active={isStreaming && activeAgentRunId === messageRunId}
-                                    paused={awaitingAgentConfirmation && activeAgentRunId === messageRunId} onOpenSource={onOpenSource} />}
+                                {m.role === 'user' && timeline}
                                 {showLiveActivityAfterMessage && (
                                     <AgentActivityBar
-                                        events={concurrentSession ? findingEvents : agentEvents}
+                                        events={events}
                                         active={runActive}
                                         awaitingConfirmation={runPaused}
                                         onCancel={() => onCancelAgent?.(sessionRun?.run_id)}

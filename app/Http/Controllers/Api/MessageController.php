@@ -9,6 +9,7 @@ use App\FinOps\ChatTraceContext;
 use App\FinOps\ChatTurnCostResolver;
 use App\Jobs\UpdateConversationRecapJob;
 use App\Mcp\Client\McpToolCallingService;
+use App\Models\AgentRun;
 use App\Models\AgentRunEvent;
 use App\Models\Conversation;
 use App\Models\Message;
@@ -45,7 +46,7 @@ class MessageController extends Controller
         'tool', 'tool_kind', 'tool_display_name', 'mcp_server_name',
         'mcp_tool_name', 'mcp_debug', 'kb_debug', 'action_id', 'error_code',
         'tasks', 'research_flow_id', 'task_status',
-        'findings', 'validation',
+        'findings', 'validation', 'purpose', 'result_count', 'result_kind', 'execution_id', 'research_run_id',
     ];
 
     public function index(
@@ -63,11 +64,25 @@ class MessageController extends Controller
 
         $runIds = $messages->pluck('agent_run_id')->filter()->unique()->values();
         $toolReferences = app(\App\Agent\AgentToolReferences::class)->forConversation($conversation, $runIds->all());
-        $activityByRun = $runIds->isEmpty()
+        // User messages carry the public run ID in metadata. Recover their
+        // activity even if a failed or cancelled run never wrote an answer.
+        $questionIdsByRun = $messages->where('role', 'user')
+            ->mapWithKeys(fn (Message $message): array => is_string($id = $message->metadata['agent_run_id'] ?? null)
+                ? [$id => $message->id] : []);
+        $unanswered = $questionIdsByRun->isEmpty() ? collect() : AgentRun::query()
+            ->forTenant($conversation->tenant_id)
+            ->where('conversation_id', $conversation->id)
+            ->whereIn('run_id', $questionIdsByRun->keys())
+            ->whereNotIn('id', $runIds)
+            ->get(['id', 'run_id', 'input_json'])
+            ->filter(fn (AgentRun $run): bool => (int) data_get($run->input_json, 'user_message_id') === $questionIdsByRun[$run->run_id])
+            ->mapWithKeys(fn (AgentRun $run): array => [$questionIdsByRun[$run->run_id] => $run->id]);
+        $activityRunIds = $runIds->merge($unanswered->values());
+        $activityByRun = $activityRunIds->isEmpty()
             ? collect()
             : AgentRunEvent::query()
-                ->with('run:id,run_id')
-                ->whereIn('agent_run_id', $runIds)
+                ->with('run:id,run_id,conversation_id')
+                ->whereIn('agent_run_id', $activityRunIds)
                 ->orderBy('agent_run_id')
                 ->orderBy('sequence')
                 ->get()
@@ -77,14 +92,13 @@ class MessageController extends Controller
                     ->values()
                     ->all());
 
-        $messages->each(function (Message $message) use ($activityByRun, $toolReferences): void {
+        $messages->each(function (Message $message) use ($activityByRun, $toolReferences, $unanswered): void {
             if ($message->role === 'user' && ($message->metadata['origin'] ?? null) === 'pact'
                 && is_string($message->content) && class_exists(StructuredAgentCall::class)) {
                 $message->setAttribute('content', app(StructuredAgentCall::class)->readable($message->content));
             }
-            $activity = $message->agent_run_id === null
-                ? []
-                : ($activityByRun->get($message->agent_run_id) ?? []);
+            $activityRunId = $message->agent_run_id ?? $unanswered->get($message->id);
+            $activity = $activityRunId === null ? [] : ($activityByRun->get($activityRunId) ?? []);
             if ($activity !== []) {
                 $message->setAttribute('metadata', array_merge(
                     is_array($message->metadata) ? $message->metadata : [],

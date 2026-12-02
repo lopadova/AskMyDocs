@@ -31,7 +31,7 @@ final readonly class AnswerProvenance
     public function forRun(AgentRun $run, string $locale): AgentAnswer
     {
         $memory = app(ConversationReasoning::class);
-        $context = AgentExecutionContext::fromArray($run->only(['run_id', 'tenant_id', 'project_key', 'channel', 'actor_type', 'actor_id', 'locale', 'timezone']));
+        $context = AgentExecutionContext::fromRun($run);
         $context->assertMatches($run);
         $owner = $memory->runOwner($run);
         $turn = $memory->runTurn($run);
@@ -129,7 +129,7 @@ final readonly class AnswerProvenance
                 $unavailable++;
                 continue;
             }
-            $context = AgentExecutionContext::fromArray($run->only(['run_id', 'tenant_id', 'project_key', 'channel', 'actor_type', 'actor_id', 'locale', 'timezone']));
+            $context = AgentExecutionContext::fromRun($run);
             $authorizedTools ??= app(AgentLiveSourceSelection::class)->apply(app(AgentToolRegistry::class)->forContext($context, $actor), $liveSources);
             $definition = $authorizedTools[$execution->tool_name] ?? null;
             $original = collect(data_get($run->result_json, 'evidence.api_tools', []))

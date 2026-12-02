@@ -47,11 +47,21 @@ describe('shared Reverb activity connection', () => {
             expect.objectContaining({ headers: { 'X-Tenant-Id': 'acme' } }));
         const controller = new AbortController();
         const awake = vi.fn();
-        const waiting = waitForAgentUpdate('run-1', controller.signal).then(awake);
+        const waiting = waitForAgentUpdate('run-1', controller.signal, 0).then(awake);
         mocks.echoes[0].receive!({ run_id: 'run-1', sequence: 12, conversation_id: 7 });
         await waiting;
         expect(awake).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
+        // The socket can notify while the previous replay is still in flight.
+        const buffered = vi.fn();
+        void waitForAgentUpdate('run-1', controller.signal, 11).then(buffered);
+        await flush();
+        expect(buffered).toHaveBeenCalledOnce();
+        const drained = vi.fn();
+        void waitForAgentUpdate('run-1', controller.signal, 12).then(drained);
+        await flush();
+        expect(drained).not.toHaveBeenCalled();
+        controller.abort();
         leave(); expect(mocks.echoes[0].disconnect).not.toHaveBeenCalled();
         secondLeave(); expect(mocks.echoes[0].disconnect).toHaveBeenCalledOnce();
     });
@@ -67,7 +77,7 @@ describe('shared Reverb activity connection', () => {
         expect(mocks.clients).toHaveLength(0);
         const controller = new AbortController();
         const awake = vi.fn();
-        const waiting = waitForAgentUpdate('run-1', controller.signal).then(awake);
+        const waiting = waitForAgentUpdate('run-1', controller.signal, 0).then(awake);
         await vi.advanceTimersByTimeAsync(2999); expect(awake).not.toHaveBeenCalled();
         controller.abort(); await waiting;
         expect(vi.getTimerCount()).toBe(0);

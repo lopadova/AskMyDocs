@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Agent;
 
+use App\Agent\Tools\AgentToolDefinition;
 use App\Models\AgentRun;
 use App\Services\Chat\QuestionUnderstanding;
 use Closure;
@@ -11,14 +12,52 @@ use Closure;
 /** Public progress contains task states and verified findings, never raw candidates or model reasoning. */
 final class AgentResearchProgress
 {
+    /** @return array<string,string> */
+    public static function toolDetails(AgentToolDefinition $tool): array
+    {
+        $data = [
+            'tool_kind' => $tool->kind,
+            'tool_display_name' => $tool->displayName,
+        ];
+        if ($tool->kind !== 'mcp') {
+            return $data;
+        }
+
+        $provenance = is_array($tool->metadata['provenance'] ?? null)
+            ? $tool->metadata['provenance']
+            : [];
+        $serverName = $provenance['server_name'] ?? $tool->metadata['server_name'] ?? null;
+        $remoteName = $provenance['tool_remote_name'] ?? $tool->displayName;
+        if (is_string($serverName) && $serverName !== '') {
+            $data['mcp_server_name'] = $serverName;
+        }
+        if (is_string($remoteName) && $remoteName !== '') {
+            $data['mcp_tool_name'] = $remoteName;
+        }
+
+        return $data;
+    }
+
+    /** Report only collection sizes, without exposing tool payloads as chat activity. */
+    public static function resultDetails(AgentToolDefinition $tool, array $body): array
+    {
+        $items = $tool->kind === 'knowledge' ? ($body['documents'] ?? null) : ($body['items'] ?? null);
+        if (! is_array($items) || ($tool->kind !== 'knowledge' && ! array_is_list($items))) {
+            return [];
+        }
+
+        return ['result_count' => count($items), 'result_kind' => $tool->kind === 'knowledge' ? 'documents' : 'items'];
+    }
+
     public function observer(AgentRun $run): Closure
     {
         // Scalars only: this callback also travels into isolated KB research processes.
         $id = $run->id;
         $tenant = $run->tenant_id;
+        $conversationId = $run->conversation_id;
 
-        return static function (string $type, array $data) use ($id, $tenant): void {
-            $current = AgentRun::query()->forTenant($tenant)->findOrFail($id);
+        return static function (string $type, array $data) use ($id, $tenant, $conversationId): void {
+            $current = AgentRun::query()->forTenant($tenant)->where('conversation_id', $conversationId)->findOrFail($id);
             if ($type === 'research.candidates') {
                 try {
                     app(ProgressiveAnswerPublisher::class)->publish($current, $data['sources'] ?? [], $data['findings'] ?? []);

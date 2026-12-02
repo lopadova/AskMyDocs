@@ -20,6 +20,7 @@ final readonly class AgentExecutionContextFactory
         ?string $projectKey,
         string $channel = 'chat',
         ?string $runId = null,
+        ?int $conversationId = null,
     ): AgentExecutionContext {
         return new AgentExecutionContext(
             runId: $runId ?? (string) Str::uuid(),
@@ -30,6 +31,7 @@ final readonly class AgentExecutionContextFactory
             actorId: (string) $user->getKey(),
             locale: SupportedLocale::normalize($user->locale),
             timezone: (string) config('app.timezone', 'UTC'),
+            conversationId: $conversationId,
         );
     }
 

@@ -41,7 +41,8 @@ final readonly class AgentEventPublisher
         if ($parentId !== null) {
             $parent = AgentRun::query()->forTenant($run->tenant_id)->find($parentId);
             $flow = data_get($run->input_json, 'research_flow_id');
-            if ($parent !== null && data_get($parent->result_json, 'research_runs.'.$flow) === $run->id) {
+            if ($parent !== null && $parent->conversation_id === $run->conversation_id
+                && data_get($parent->result_json, 'research_runs.'.$flow) === $run->id) {
                 $data = [...$data, 'research_flow_id' => $flow, 'research_run_id' => $run->run_id];
                 if (in_array($type, ['run.awaiting_confirmation', 'run.mcp_interaction_required'], true)) {
                     $data['branch_event'] = $type;
@@ -148,6 +149,7 @@ final readonly class AgentEventPublisher
 
         return [
             'run_id' => $event->run->run_id,
+            'conversation_id' => $event->run->conversation_id,
             'sequence' => $event->sequence,
             'type' => $event->type,
             'phase' => $event->phase,

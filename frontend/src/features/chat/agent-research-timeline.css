@@ -1,0 +1,169 @@
+.agent-research-timeline {
+    --research-line: color-mix(in srgb, var(--ok) 20%, var(--panel-border-strong));
+    --research-surface: color-mix(in srgb, var(--ok) 4%, var(--bg-1));
+    --research-result: color-mix(in srgb, var(--ok) 9%, var(--bg-1));
+    display: grid;
+    grid-template-columns: 39px minmax(0, 1fr);
+    gap: 13px;
+    margin: 0 0 24px;
+}
+
+.agent-research-timeline-avatar,
+.agent-research-timeline-icon {
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--research-line);
+    background: var(--research-surface);
+    color: var(--fg-1);
+}
+
+.agent-research-timeline-avatar {
+    width: 39px;
+    height: 39px;
+    border-radius: 11px;
+}
+
+.agent-research-timeline-header,
+.agent-research-timeline-entry-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.agent-research-timeline-header {
+    align-items: center;
+    margin: 4px 0 14px;
+    font-size: 14px;
+}
+
+.agent-research-timeline-status {
+    border: 1px solid var(--research-line);
+    border-radius: 100px;
+    background: var(--research-surface);
+    color: var(--fg-1);
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.agent-research-timeline[data-state="active"] .agent-research-timeline-status,
+.agent-research-timeline[data-state="settled"] .agent-research-timeline-status {
+    background: var(--research-result);
+}
+
+.agent-research-timeline-events {
+    position: relative;
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.agent-research-timeline-events::before {
+    content: "";
+    position: absolute;
+    inset: 18px auto 28px 15px;
+    border-inline-start: 1px solid var(--research-line);
+}
+
+.agent-research-timeline-event {
+    position: relative;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+}
+
+.agent-research-timeline-icon {
+    width: 32px;
+    height: 32px;
+    margin-top: 9px;
+    border-radius: 8px;
+}
+
+.agent-research-timeline-entry {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--research-line);
+    border-radius: 9px;
+    background: var(--research-surface);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+.agent-research-timeline-event[data-result] .agent-research-timeline-entry {
+    background: var(--research-result);
+}
+
+.agent-research-timeline-event[data-current] .agent-research-timeline-entry {
+    border-style: dashed;
+    background: var(--bg-1);
+}
+
+.agent-research-timeline-entry time {
+    flex-shrink: 0;
+    color: var(--fg-2);
+    font: 11px var(--font-mono);
+}
+
+.agent-research-timeline-entry p,
+.agent-research-timeline-finding > span {
+    display: block;
+    margin: 3px 0 0;
+    color: var(--fg-2);
+}
+
+.agent-research-timeline-finding + .agent-research-timeline-finding {
+    margin-top: 10px;
+}
+
+.agent-research-timeline-finding details,
+.agent-research-timeline-finding button {
+    margin-top: 5px;
+}
+
+.agent-research-timeline-finding button {
+    max-width: 100%;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    text-align: start;
+}
+
+.agent-research-timeline-finding summary {
+    cursor: pointer;
+}
+
+.agent-research-timeline-finding blockquote {
+    margin: 5px 0 0;
+    padding-inline-start: 10px;
+    border-inline-start: 2px solid var(--research-line);
+    color: var(--fg-2);
+}
+
+.agent-research-timeline-actions {
+    display: flex;
+    justify-content: end;
+    margin-top: 8px;
+}
+
+.agent-research-timeline-actions:empty {
+    display: none;
+}
+
+@media (max-width: 680px) {
+    .agent-research-timeline {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .agent-research-timeline-avatar {
+        display: none;
+    }
+
+    .agent-research-timeline-entry {
+        padding-inline: 9px;
+    }
+}

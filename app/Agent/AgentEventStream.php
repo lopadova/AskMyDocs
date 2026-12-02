@@ -75,7 +75,7 @@ final readonly class AgentEventStream
                     $copy = $this->messages->format($run->locale, $type);
                     $cursor = max($cursor, (int) $run->last_sequence) + 1;
                     $data = json_encode([
-                        'run_id' => $run->run_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
+                        'run_id' => $run->run_id, 'conversation_id' => $run->conversation_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
                         ...$copy, 'progress' => null, 'can_cancel' => false,
                         'data' => ['status_snapshot' => true], 'created_at' => $run->updated_at?->toIso8601String(),
                     ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);

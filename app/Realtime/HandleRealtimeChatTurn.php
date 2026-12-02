@@ -47,7 +47,7 @@ final readonly class HandleRealtimeChatTurn implements ToolHandlerContract
             ->whereKey($link->conversation_id)
             ->where('user_id', $user->id)
             ->firstOrFail();
-        $context = $this->contexts->forUser($user, $conversation->project_key);
+        $context = $this->contexts->forUser($user, $conversation->project_key, conversationId: $conversation->id);
         $input = [
             'question' => $question,
             'filters' => is_array($link->filters) ? $link->filters : [],

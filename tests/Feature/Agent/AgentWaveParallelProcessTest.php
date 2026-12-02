@@ -120,6 +120,12 @@ final class AgentWaveParallelProcessTest extends TestCase
             $this->assertGreaterThanOrEqual(max((float) file_get_contents("$directory/kb.end"), (float) file_get_contents("$directory/api.end")), (float) file_get_contents("$directory/followup.start"));
             $this->assertSame(3, $run->fresh()->counters_json['logical_calls']);
             $this->assertSame(2, $run->fresh()->counters_json['physical_calls']);
+            $source = $run->events()->where('type', 'research.source_received')->get()->first(
+                fn ($event) => data_get($event->payload_json, 'data.result_kind') === 'documents');
+            $this->assertNotNull($source);
+            $this->assertSame(1, data_get($source->payload_json, 'data.result_count'));
+            $this->assertLessThan($run->events()->where('type', 'tool.completed')->min('sequence'), $source->sequence);
+            $this->assertSame($conversation->id, app(\App\Agent\AgentEventPublisher::class)->serialize($source)['conversation_id']);
         } finally {
             DB::disconnect('wave_parallel');
             DB::setDefaultConnection($previous);

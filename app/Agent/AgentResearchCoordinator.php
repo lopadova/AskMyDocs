@@ -64,7 +64,8 @@ class AgentResearchCoordinator
                 'child_run_id' => $id, 'research_flow_id' => $index, 'wait_reason' => 'research_branch_result',
             ], $fanoutSpan);
             $tenant = $parent->tenant_id;
-            $tasks[$index] = static fn () => app(self::class)->runBranch($id, $tenant);
+            $conversationId = $parent->conversation_id;
+            $tasks[$index] = static fn () => app(self::class)->runBranch($id, $tenant, $conversationId);
         }
         try {
             app(ResearchFanout::class)->run($tasks, diagnostics: $diagnostics->observer($parent));
@@ -114,7 +115,7 @@ class AgentResearchCoordinator
         return new AgentLoopOutcome($partial ? 'partial' : 'answer', $combined, $completed, $partial ? 'partial_research' : 'independent_research_completed');
     }
 
-    public function runBranch(int $id, string $tenant): void
+    public function runBranch(int $id, string $tenant, ?int $conversationId = null): void
     {
         $previousTenant = app(\App\Support\TenantContext::class)->current();
         $previousPackageTenant = app(\Padosoft\AskMyDocsConnectorBase\Support\TenantContext::class)->current();
@@ -130,7 +131,11 @@ class AgentResearchCoordinator
         $diagnostics = app(RunDiagnostics::class);
         try {
             app(\App\Support\TenantContext::class)->set($tenant);
-            $run = AgentRun::query()->forTenant($tenant)->findOrFail($id);
+            $candidate = AgentRun::query()->forTenant($tenant)->findOrFail($id);
+            if ($conversationId !== null && $candidate->conversation_id !== $conversationId) {
+                throw new \DomainException('agent_run_context_mismatch');
+            }
+            $run = $candidate;
             if ($run->isTerminal()) {
                 return;
             }
@@ -140,7 +145,7 @@ class AgentResearchCoordinator
             ]);
             $parent = AgentRun::query()->forTenant($tenant)->findOrFail(data_get($run->input_json, 'research_parent_id'));
             $flow = data_get($run->input_json, 'research_flow_id');
-            if (data_get($parent->result_json, 'research_runs.'.$flow) !== $run->id) {
+            if ($parent->conversation_id !== $run->conversation_id || data_get($parent->result_json, 'research_runs.'.$flow) !== $run->id) {
                 throw new \DomainException('unregistered_research_branch');
             }
             app(AgentRunControl::class)->ensureActive($parent);

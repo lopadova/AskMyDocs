@@ -33,12 +33,17 @@ final class AgentRunDispatcher
      */
     public function create(AgentExecutionContext $context, array $input, array $links = []): AgentRun
     {
+        if ($context->conversationId !== null && isset($links['conversation_id'])
+            && $context->conversationId !== $links['conversation_id']) {
+            throw new \DomainException('agent_run_context_mismatch');
+        }
+
         return AgentRun::create([
             'run_id' => $context->runId,
             'tenant_id' => $context->tenantId,
             'project_key' => $context->projectKey,
             'user_id' => $links['user_id'] ?? null,
-            'conversation_id' => $links['conversation_id'] ?? null,
+            'conversation_id' => $context->conversationId ?? $links['conversation_id'] ?? null,
             'widget_identity_id' => $links['widget_identity_id'] ?? null,
             'widget_session_id' => $links['widget_session_id'] ?? null,
             'channel' => $context->channel,
@@ -82,7 +87,7 @@ final class AgentRunDispatcher
         try {
             // Force PendingDispatch destruction inside this try, so dispatch errors
             // are observed without changing Laravel's transport/after-commit policy.
-            $pending = ExecuteAgentRunJob::dispatch($run->id, $run->tenant_id, $span, $deliveryStage);
+            $pending = ExecuteAgentRunJob::dispatch($run->id, $run->tenant_id, $span, $deliveryStage, $run->conversation_id);
             if ($sessionQueue !== null) {
                 $pending->onQueue($sessionQueue);
             }

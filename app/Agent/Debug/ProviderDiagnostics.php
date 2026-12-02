@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Agent\Debug;
 
+use App\Agent\AgentAnswerSubmissionException;
 use App\Ai\AiResponse;
 use App\Decisions\DecisionResult;
 use App\Models\AgentRun;
 use App\Support\TenantContext;
+use GuzzleHttp\Exception\ConnectException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Throwable;
 
 /** Optional technical tracing; it must never change a provider call or its exception. */
@@ -40,6 +44,9 @@ final class ProviderDiagnostics
         }
         if ($result instanceof AiResponse) {
             $metadata = [...$metadata, 'provider' => $result->provider, 'model' => $result->model];
+            if (in_array($phase, ['provider.synthesis', 'provider.post_research_resolution'], true)) {
+                $metadata = [...$metadata, ...$this->responseMetadata($result)];
+            }
         } elseif ($result instanceof DecisionResult) {
             $metadata = [...$metadata, 'model' => $result->model, 'result_count' => count($result->answers)];
         }
@@ -64,9 +71,41 @@ final class ProviderDiagnostics
             return;
         }
         try {
+            if ($exception instanceof AgentAnswerSubmissionException) {
+                $metadata = [...$metadata, ...$exception->diagnostics()];
+            } elseif ($exception instanceof ConnectionException) {
+                $previous = $exception->getPrevious();
+                $errno = $previous instanceof ConnectException ? ($previous->getHandlerContext()['errno'] ?? null) : null;
+                $metadata['provider_error'] = $errno === 28 ? 'transport_timeout' : 'connection_error';
+                if (is_int($errno)) {
+                    $metadata['curl_errno'] = $errno;
+                }
+            } elseif ($exception instanceof RequestException) {
+                $metadata['provider_error'] = 'http_error';
+                $metadata['http_status'] = $exception->response->status();
+            }
             app(RunDiagnostics::class)->failure($run, $span, $exception, $metadata);
         } catch (Throwable) {
         }
+    }
+
+    private function responseMetadata(AiResponse $response): array
+    {
+        $reason = $response->finishReason === null ? null : strtolower($response->finishReason);
+        $knownReasons = ['stop', 'length', 'tool_calls', 'function_call', 'content_filter', 'error', 'cancelled',
+            'end_turn', 'max_tokens', 'tool_use', 'stop_sequence', 'pause_turn', 'refusal', 'model_context_window_exceeded',
+            'safety', 'recitation', 'language', 'other', 'blocklist', 'prohibited_content', 'spii', 'malformed_function_call',
+            'unexpected_tool_call', 'too_many_tool_calls', 'image_safety', 'image_prohibited_content', 'image_other', 'no_image',
+            'finish_reason_unspecified'];
+
+        return [
+            'finish_reason' => $reason === null || in_array($reason, $knownReasons, true) ? $reason : 'unrecognized',
+            'prompt_tokens' => $response->promptTokens,
+            'completion_tokens' => $response->completionTokens,
+            'total_tokens' => $response->totalTokens,
+            'response_content_bytes' => strlen($response->content),
+            'response_tool_call_count' => count($response->toolCalls),
+        ];
     }
 
     public function decisionMetadata(string $operation): array
