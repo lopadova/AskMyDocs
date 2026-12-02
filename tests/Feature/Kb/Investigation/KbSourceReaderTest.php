@@ -7,8 +7,10 @@ namespace Tests\Feature\Kb\Investigation;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeDocument;
 use App\Services\Kb\Investigation\KbSourceReader;
+use App\Services\Kb\Retrieval\RetrievalFilters;
 use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -154,6 +156,75 @@ final class KbSourceReaderTest extends TestCase
         $this->assertStringContainsString('Capitolo 7', $source['excerpt']);
         $this->assertStringNotContainsString('Capitolo 0', $source['excerpt']);
         $this->assertLessThanOrEqual(190, mb_strlen($source['excerpt']));
+    }
+
+    public function test_batched_windows_preserve_order_coverage_and_access_with_fewer_queries(): void
+    {
+        $this->freezeTime();
+        config(['kb.investigation.full_source_max_chars' => 80, 'agent.session_evidence.long_source_max_chars' => 100]);
+        $manual = $this->document('Manuale lungo');
+        $chunks = [];
+        foreach (range(0, 20) as $order) {
+            $chunks[] = $this->chunk($manual, $order, "Sezione $order. ".str_repeat('à è 文 ', 10));
+        }
+        $short = $this->document('Breve');
+        $small = $this->chunk($short, 0, 'Testo breve.');
+        $private = $this->document('Riservato');
+        $private->forceFill(['source_acl_enforced_at' => now()])->save();
+        $hidden = $this->chunk($private, 0, 'Da escludere.');
+        $candidates = [
+            [...$this->candidate($manual, $chunks[14]), 'session_document_context' => true],
+            $this->candidate($manual, $chunks[3]), $this->candidate($short, $small),
+            $this->candidate($private, $hidden), $this->candidate($short, $chunks[9]),
+        ];
+        $reader = app(KbSourceReader::class);
+        $filters = new RetrievalFilters(projectKeys: ['orders'], folderGlobs: ['sources/**']);
+        DB::enableQueryLog();
+        try {
+            $expected = array_map(fn ($candidate) => $reader->readCandidate($candidate, 'orders', filters: $filters), $candidates);
+            $individual = count(DB::getQueryLog());
+            DB::flushQueryLog();
+            $actual = iterator_to_array($reader->readCandidates($candidates, 'orders', filters: $filters));
+            $batch = DB::getQueryLog();
+        } finally {
+            DB::disableQueryLog();
+        }
+        $this->assertSame($expected, $actual);
+        $this->assertNull($actual[3]);
+        $this->assertNull($actual[4]);
+        $this->assertLessThanOrEqual($individual / 2, count($batch));
+        $textReads = array_filter($batch, fn ($query) => str_contains($query['query'], '"chunk_text"'));
+        $this->assertCount(1, $textReads);
+        $this->assertNotContains($chunks[20]->id, array_values($textReads)[0]['bindings']);
+    }
+
+    public function test_document_version_change_between_batch_queries_uses_individual_reads(): void
+    {
+        $this->freezeTime();
+        $doc = $this->document('Manuale');
+        $first = $this->chunk($doc, 0, 'Testo vecchio.');
+        $second = $this->chunk($doc, 1, 'Seconda sezione.');
+        $candidates = [$this->candidate($doc, $first), $this->candidate($doc, $second)];
+        $changed = false;
+        DB::listen(function ($query) use ($doc, $first, &$changed): void {
+            if ($changed || ! str_contains($query->sql, 'as text_length')) {
+                return;
+            }
+            $changed = true;
+            $doc->update(['version_hash' => hash('sha256', 'versione nuova')]);
+            $first->update(['chunk_text' => 'Testo aggiornato.', 'chunk_hash' => hash('sha256', 'Testo aggiornato.')]);
+        });
+        $operations = [];
+        $diagnostics = function (string $operation, \Closure $read) use (&$operations): mixed {
+            $operations[] = $operation;
+
+            return $read();
+        };
+        $reader = app(KbSourceReader::class);
+        $actual = iterator_to_array($reader->readCandidates($candidates, 'orders', filters: new RetrievalFilters, diagnostics: $diagnostics));
+        $this->assertTrue($changed);
+        $this->assertSame(['kb.source_read_batch', 'kb.source_read', 'kb.source_read'], $operations);
+        $this->assertSame(['Testo aggiornato.'."\n\n".'Seconda sezione.', 'Testo aggiornato.'."\n\n".'Seconda sezione.'], array_column($actual, 'excerpt'));
     }
 
     /** @return array<string,mixed> */

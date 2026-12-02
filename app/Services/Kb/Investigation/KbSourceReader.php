@@ -4,11 +4,20 @@ declare(strict_types=1);
 
 namespace App\Services\Kb\Investigation;
 
+use App\Agent\AgentRunCancelledException;
+use App\Connectors\Freshdesk\FreshdeskCaseStudyLineage;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeDocument;
 use App\Models\User;
 use App\Services\EmailTriage\EmailConnectorRegistry;
+use App\Services\Kb\KbSearchService;
+use App\Services\Kb\Knowledge\KnowledgeSource;
+use App\Services\Kb\Retrieval\RetrievalFilters;
 use App\Support\TenantContext;
+use Closure;
+use Generator;
+use Illuminate\Support\Collection;
+use Throwable;
 
 /**
  * Turns a vector candidate into bounded, readable source evidence.
@@ -19,19 +28,137 @@ use App\Support\TenantContext;
  */
 class KbSourceReader
 {
+    public const BATCH_SIZE = 5;
+
     public function __construct(private readonly TenantContext $tenant)
     {
+    }
+
+    /** @return Generator<int, array|Throwable|null> In candidate order, including per-candidate failures. */
+    public function readCandidates(array $candidates, ?string $projectKey = null, ?User $actor = null,
+        ?RetrievalFilters $filters = null, ?Closure $diagnostics = null): Generator
+    {
+        foreach (array_chunk($candidates, self::BATCH_SIZE, true) as $group) {
+            $prepared = [];
+            if (count($group) > 1) {
+                try {
+                    $read = fn () => $this->readBatch($group, $projectKey, $actor, $filters ?? new RetrievalFilters);
+                    $prepared = $diagnostics === null ? $read() : $diagnostics('kb.source_read_batch', $read,
+                        ['wait_reason' => 'local_source_read', 'error_handled' => true]);
+                } catch (AgentRunCancelledException $exception) {
+                    throw $exception;
+                } catch (Throwable) {
+                    // Retry each candidate with the ordinary reader.
+                }
+            }
+            foreach ($group as $index => $candidate) {
+                if (array_key_exists($index, $prepared)) {
+                    yield $index => $prepared[$index];
+                    continue;
+                }
+                try {
+                    $read = fn () => $this->readCandidate($candidate, $projectKey, $actor, $filters, $diagnostics);
+                    yield $index => $diagnostics === null ? $read() : $diagnostics('kb.source_read', $read,
+                        ['wait_reason' => 'local_source_read', 'error_handled' => true]);
+                } catch (AgentRunCancelledException $exception) {
+                    throw $exception;
+                } catch (Throwable $exception) {
+                    yield $index => $exception;
+                }
+            }
+        }
+    }
+
+    /** A missing entry uses the individual reader. A null entry was found ineligible. */
+    private function readBatch(array $candidates, ?string $projectKey, ?User $actor, RetrievalFilters $filters): array
+    {
+        $ordinary = array_filter($candidates, fn (array $candidate) => ! isset($candidate['knowledge_section_ordinal'])
+            && ! isset($candidate['knowledge_observation_id']));
+        if (count($ordinary) < 2) {
+            return [];
+        }
+        $anchors = app(KbSearchService::class)->allowedMemoryChunks(
+            array_column(array_column($ordinary, 'document'), 'id'), array_column($ordinary, 'chunk_id'), $filters,
+        )->keyBy('id');
+        $prepared = $documents = $allowed = $windows = [];
+        foreach ($ordinary as $index => $candidate) {
+            $documentId = (int) data_get($candidate, 'document.id');
+            $anchor = $anchors->get((int) ($candidate['chunk_id'] ?? 0));
+            $document = $anchor?->document;
+            if ($document === null || (int) $document->id !== $documentId || $document->tenant_id !== $this->tenant->current()
+                || ! ($allowed[$documentId] ??= $this->mayRead($document, $projectKey, $actor))) {
+                $prepared[$index] = null;
+                continue;
+            }
+            if ($document->source_type === FreshdeskCaseStudyLineage::SOURCE_TYPE || $this->hasVerifiedEmail($document)
+                || (($candidate['session_document_context'] ?? false) && app(KnowledgeSource::class)->navigationOnly($document))) {
+                continue;
+            }
+            $documents[$documentId] = $document;
+            $windows[$index] = $anchor;
+        }
+        if ($windows === []) {
+            return $prepared;
+        }
+
+        $query = KnowledgeChunk::query()->forTenant($this->tenant->current())->whereIntegerInRaw('knowledge_document_id', array_keys($documents));
+        $length = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? 'char_length' : 'length';
+        $chunks = (clone $query)->select(['id', 'knowledge_document_id', 'chunk_order', 'chunk_hash'])
+            ->selectRaw("$length(chunk_text) as text_length")->orderBy('chunk_order')->get()->groupBy('knowledge_document_id');
+        $short = $selected = $ids = [];
+        foreach ($windows as $index => $anchor) {
+            $group = $chunks->get($anchor->knowledge_document_id, collect());
+            if ($group->firstWhere('id', $anchor->id)?->chunk_order !== $anchor->chunk_order
+                || $group->unique('chunk_order')->count() !== $group->count()) {
+                continue;
+            }
+            $short[$index] = $this->isShort($group, $group->sum('text_length'));
+            $selected[$index] = $short[$index] ? $group : $this->neighboringChunks(
+                $group, $anchor->chunk_order, ($ordinary[$index]['session_document_context'] ?? false) === true,
+            );
+            array_push($ids, ...$selected[$index]->pluck('id'));
+        }
+        if ($ids === []) {
+            return $prepared;
+        }
+        // A reindexed or archived document must not mix a fresh body with older coverage.
+        $texts = $query->whereIn('knowledge_chunks.id', array_values(array_unique($ids)))
+            ->whereHas('document', function ($query) use ($documents): void {
+                $query->forTenant($this->tenant->current())->where('status', '!=', 'archived')
+                    ->where(function ($versions) use ($documents): void {
+                        foreach ($documents as $document) {
+                            $versions->orWhere(fn ($entry) => $entry->whereKey($document->id)
+                                ->where('version_hash', $document->version_hash)->where('updated_at', $document->getRawOriginal('updated_at')));
+                        }
+                    });
+            })->get(['id', 'chunk_order', 'chunk_hash', 'chunk_text'])->keyBy('id');
+
+        foreach ($selected as $index => $selection) {
+            $current = $selection->map(fn (KnowledgeChunk $chunk) => $texts->get($chunk->id));
+            if ($selection->contains(fn (KnowledgeChunk $chunk, int $key) => $current[$key]?->chunk_hash !== $chunk->chunk_hash
+                || $current[$key]?->chunk_order !== $chunk->chunk_order
+                || mb_strlen((string) $current[$key]?->chunk_text) !== (int) $chunk->text_length)) {
+                continue;
+            }
+            $candidate = $ordinary[$index];
+            $anchor = $windows[$index];
+            $session = ($candidate['session_document_context'] ?? false) === true;
+            [$excerpt, $used] = $this->renderWindow($current, $anchor->chunk_order, $short[$index], $session);
+            $prepared[$index] = $this->source($candidate, $documents[$anchor->knowledge_document_id],
+                $chunks[$anchor->knowledge_document_id], $used, $excerpt, $short[$index]);
+        }
+
+        return $prepared;
     }
 
     /**
      * @param array<string, mixed> $candidate
      * @return array<string, mixed>|null
      */
-    public function readCandidate(array $candidate, ?string $projectKey = null, ?User $actor = null, ?\App\Services\Kb\Retrieval\RetrievalFilters $filters = null, ?\Closure $diagnostics = null): ?array
+    public function readCandidate(array $candidate, ?string $projectKey = null, ?User $actor = null, ?RetrievalFilters $filters = null, ?Closure $diagnostics = null): ?array
     {
         $sessionContext = ($candidate['session_document_context'] ?? false) === true;
-        $window = max(1, (int) ($sessionContext ? config('agent.session_evidence.long_source_max_chars', 24000)
-            : config('kb.investigation.long_source_max_chars', 9000)));
+        $window = $this->windowLength($sessionContext);
         if (isset($candidate['knowledge_section_ordinal']) && $projectKey !== null) {
             $context = app(\App\Services\Kb\Knowledge\KnowledgeDocumentContext::class)->read($this->tenant->current(), $projectKey,
                 (int) data_get($candidate, 'document.id'), $actor, (int) $candidate['knowledge_section_ordinal'], 1, $filters);
@@ -65,7 +192,7 @@ class KbSourceReader
         if ($documentId < 1 || $chunkId < 1) {
             return null;
         }
-        if ($filters !== null && ! app(\App\Services\Kb\KbSearchService::class)->allowsMemoryCandidate($documentId, $chunkId, $filters)) {
+        if ($filters !== null && ! app(KbSearchService::class)->allowsMemoryCandidate($documentId, $chunkId, $filters)) {
             return null;
         }
 
@@ -77,12 +204,7 @@ class KbSourceReader
             ->forTenant($this->tenant->current())
             ->whereKey($documentId)
             ->first();
-        if ($document === null || $document->status === 'archived') {
-            return null;
-        }
-        if (($projectKey !== null && $document->project_key !== $projectKey)
-            || ($actor === null && $projectKey !== null && $document->source_acl_enforced_at !== null)
-            || ($actor !== null && ! $actor->hasDocumentAccess($document, 'view'))) {
+        if ($document === null || ! $this->mayRead($document, $projectKey, $actor)) {
             return null;
         }
 
@@ -95,7 +217,7 @@ class KbSourceReader
             return null;
         }
 
-        if ($sessionContext && app(\App\Services\Kb\Knowledge\KnowledgeSource::class)->navigationOnly($document)) {
+        if ($sessionContext && app(KnowledgeSource::class)->navigationOnly($document)) {
             // A generated page points the session at original documents. It supplies no verifiable business text.
             $links = $actor && $filters ? app(\App\Services\Kb\Knowledge\KnowledgeDocumentContext::class)
                 ->linkedOriginals($document, $actor, $filters) : [];
@@ -103,8 +225,8 @@ class KbSourceReader
                 'navigation_coordinates' => $links];
         }
 
-        if ($document->source_type === \App\Connectors\Freshdesk\FreshdeskCaseStudyLineage::SOURCE_TYPE) {
-            $excerpt = app(\App\Connectors\Freshdesk\FreshdeskCaseStudyLineage::class)->originalEvidence($document);
+        if ($document->source_type === FreshdeskCaseStudyLineage::SOURCE_TYPE) {
+            $excerpt = app(FreshdeskCaseStudyLineage::class)->originalEvidence($document);
             if ($excerpt === null || trim($excerpt) === '') {
                 return null;
             }
@@ -119,15 +241,10 @@ class KbSourceReader
             ->where('knowledge_document_id', $document->id)
             ->orderBy('chunk_order')
             ->get(['id', 'chunk_order', 'chunk_text']);
-        $totalChars = $chunks->sum(fn (KnowledgeChunk $chunk): int => mb_strlen((string) $chunk->chunk_text)) + max(0, $chunks->count() - 1) * 2;
-        $fullLimit = (int) config('kb.investigation.full_source_max_chars', 24000);
-        $isShort = $totalChars <= $fullLimit;
+        $isShort = $this->isShort($chunks, $chunks->sum(fn (KnowledgeChunk $chunk): int => mb_strlen((string) $chunk->chunk_text)));
 
         $evidenceOrigin = null;
-        $connector = data_get($document->metadata, 'connector');
-        if (is_string($connector) && EmailConnectorRegistry::supportsKey($connector)
-            && data_get($document->metadata, 'attachment_filename') === null
-            && data_get($document->metadata, 'email_triage.evaluation_id')) {
+        if ($this->hasVerifiedEmail($document)) {
             try {
                 $readOriginal = fn () => app(\App\Services\EmailTriage\TriageCampaigns::class)->body($document);
                 $original = $diagnostics === null ? $readOriginal() : $diagnostics('kb.original_source_read', $readOriginal,
@@ -141,7 +258,7 @@ class KbSourceReader
             $evidenceOrigin = 'verified_email_original';
             // Search tags locate the email; a generated classification is not
             // the sender's evidence and must never become a literal quotation.
-            $isShort = mb_strlen($original) <= $fullLimit;
+            $isShort = mb_strlen($original) <= (int) config('kb.investigation.full_source_max_chars', 24000);
             $usedChunks = $chunks;
             if ($isShort) {
                 $excerpt = $original;
@@ -175,31 +292,74 @@ class KbSourceReader
                 }
                 $usedChunks = $chunks->where('id', $chunkId);
             }
-        } elseif ($isShort) {
-            $excerpt = $chunks->pluck('chunk_text')->implode("\n\n");
-            $usedChunks = $chunks;
         } else {
-            $radius = max(0, (int) ($sessionContext ? config('agent.session_evidence.long_source_neighbor_radius', 4)
-                : config('kb.investigation.long_source_neighbor_radius', 1)));
-            $usedChunks = $chunks
-                ->filter(fn (KnowledgeChunk $chunk): bool => $chunk->chunk_order >= $anchor->chunk_order - $radius
-                    && $chunk->chunk_order <= $anchor->chunk_order + $radius)
-                ->values();
-            $excerpt = $usedChunks->pluck('chunk_text')->implode("\n\n");
-            $anchorOffset = $usedChunks->where('chunk_order', '<', $anchor->chunk_order)
-                ->sum(fn (KnowledgeChunk $chunk): int => mb_strlen((string) $chunk->chunk_text) + 2);
-            $start = $sessionContext ? min(max(0, $anchorOffset - intdiv($window, 3)), max(0, mb_strlen($excerpt) - $window)) : 0;
-            $excerpt = mb_substr($excerpt, $start, $window);
-            $offset = 0;
-            $usedChunks = $usedChunks->filter(function (KnowledgeChunk $chunk) use (&$offset, $start, $window): bool {
-                $end = $offset + mb_strlen((string) $chunk->chunk_text);
-                $included = $end > $start && $offset < $start + $window;
-                $offset = $end + 2;
-
-                return $included;
-            })->values();
+            $selection = $isShort ? $chunks : $this->neighboringChunks($chunks, $anchor->chunk_order, $sessionContext);
+            [$excerpt, $usedChunks] = $this->renderWindow($selection, $anchor->chunk_order, $isShort, $sessionContext);
         }
 
+        return $this->source($candidate, $document, $chunks, $usedChunks, $excerpt, $isShort, $evidenceOrigin);
+    }
+
+    private function mayRead(KnowledgeDocument $document, ?string $projectKey, ?User $actor): bool
+    {
+        return $document->status !== 'archived' && ($projectKey === null || $document->project_key === $projectKey)
+            && ($actor !== null ? $actor->hasDocumentAccess($document, 'view')
+                : ($projectKey === null || $document->source_acl_enforced_at === null));
+    }
+
+    private function hasVerifiedEmail(KnowledgeDocument $document): bool
+    {
+        $connector = data_get($document->metadata, 'connector');
+
+        return is_string($connector) && EmailConnectorRegistry::supportsKey($connector)
+            && data_get($document->metadata, 'attachment_filename') === null
+            && (bool) data_get($document->metadata, 'email_triage.evaluation_id');
+    }
+
+    private function isShort(Collection $chunks, int $characters): bool
+    {
+        return $characters + max(0, $chunks->count() - 1) * 2 <= (int) config('kb.investigation.full_source_max_chars', 24000);
+    }
+
+    private function neighboringChunks(Collection $chunks, int $order, bool $session): Collection
+    {
+        $radius = max(0, (int) ($session ? config('agent.session_evidence.long_source_neighbor_radius', 4)
+            : config('kb.investigation.long_source_neighbor_radius', 1)));
+
+        return $chunks->filter(fn (KnowledgeChunk $chunk): bool => abs($chunk->chunk_order - $order) <= $radius)->values();
+    }
+
+    private function windowLength(bool $session): int
+    {
+        return max(1, (int) ($session ? config('agent.session_evidence.long_source_max_chars', 24000)
+            : config('kb.investigation.long_source_max_chars', 9000)));
+    }
+
+    private function renderWindow(Collection $chunks, int $order, bool $short, bool $session): array
+    {
+        $excerpt = $chunks->pluck('chunk_text')->implode("\n\n");
+        if ($short) {
+            return [$excerpt, $chunks];
+        }
+        $window = $this->windowLength($session);
+        $anchorOffset = $chunks->where('chunk_order', '<', $order)
+            ->sum(fn (KnowledgeChunk $chunk): int => mb_strlen((string) $chunk->chunk_text) + 2);
+        $start = $session ? min(max(0, $anchorOffset - intdiv($window, 3)), max(0, mb_strlen($excerpt) - $window)) : 0;
+        $offset = 0;
+        $used = $chunks->filter(function (KnowledgeChunk $chunk) use (&$offset, $start, $window): bool {
+            $end = $offset + mb_strlen((string) $chunk->chunk_text);
+            $included = $end > $start && $offset < $start + $window;
+            $offset = $end + 2;
+
+            return $included;
+        })->values();
+
+        return [mb_substr($excerpt, $start, $window), $used];
+    }
+
+    private function source(array $candidate, KnowledgeDocument $document, Collection $chunks, Collection $usedChunks,
+        string $excerpt, bool $isShort, ?string $evidenceOrigin = null): ?array
+    {
         $excerpt = trim($excerpt);
         if ($excerpt === '') {
             return null;
@@ -222,7 +382,7 @@ class KbSourceReader
     }
 
     private function readDocumentContext(array $candidate, int $documentId, ?int $chunkId, string $anchor, string $projectKey,
-        ?User $actor, ?\App\Services\Kb\Retrieval\RetrievalFilters $filters, ?\Closure $diagnostics): ?array
+        ?User $actor, ?RetrievalFilters $filters, ?Closure $diagnostics): ?array
     {
         if ($chunkId === null) {
             return null;

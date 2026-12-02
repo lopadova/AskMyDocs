@@ -20,6 +20,10 @@ use App\Services\Kb\KbSearchService;
 use App\Services\Kb\Knowledge\KnowledgeSource;
 use App\Services\Kb\Retrieval\RetrievalFilters;
 use App\Services\Kb\Retrieval\SearchResult;
+use Closure;
+use Generator;
+use Illuminate\Support\Collection;
+use Throwable;
 
 final class AgentWaveKnowledgeSearch
 {
@@ -61,18 +65,12 @@ final class AgentWaveKnowledgeSearch
         $provenance = $coordinates = [];
         $limit = max(1, (int) config('kb.investigation.max_sources_per_round', 5));
         $collect = function ($candidates) use (&$sources, &$provenance, &$coordinates, &$stats, $alreadyCollected, $limit, $diagnostics, $run, $context, $filters): void {
-            foreach ($candidates->unique(fn ($c) => ($c['knowledge_observation_id'] ?? '').':'.data_get($c, 'chunk_id')) as $candidate) {
+            $remaining = function () use (&$sources, $limit): int {
+                return $limit - count($sources);
+            };
+            foreach ($this->rankedSources($candidates, $run, $context, $filters, $diagnostics, $remaining) as [$candidate, $source]) {
                 $id = (int) data_get($candidate, 'document.id', 0);
-                if ($id < 1) {
-                    continue;
-                }
-                if ($run->usesSessionEvidence()) {
-                    $candidate['session_document_context'] = true;
-                }
-                try {
-                    $source = $diagnostics('kb.source_read', fn () => app(KbSourceReader::class)->readCandidate($candidate, $context->projectKey, $run->user, $filters, $diagnostics),
-                        ['wait_reason' => 'local_source_read', 'error_handled' => true]);
-                } catch (\Throwable) {
+                if ($source instanceof Throwable) {
                     $stats['source_read_error'] = true;
                     continue;
                 }
@@ -90,9 +88,6 @@ final class AgentWaveKnowledgeSearch
                 }
                 $sources[$key] = $candidate;
                 $provenance[$key] = $this->sourceProvenance($source, $run->usesSessionEvidence());
-                if (count($sources) >= $limit) {
-                    break;
-                }
             }
         };
         // Revalidate exact candidates first. When they fill this bounded result,
@@ -120,6 +115,24 @@ final class AgentWaveKnowledgeSearch
             [...$stats, 'exact_candidates' => $exact->count(), 'semantic_candidates' => $semantic->count(),
                 'semantic_skipped_full_exact' => $semanticSkipped, 'selected_sources' => count($sources)],
         );
+    }
+
+    private function rankedSources(Collection $candidates, AgentRun $run, AgentExecutionContext $context, RetrievalFilters $filters,
+        Closure $diagnostics, Closure $remaining): Generator
+    {
+        $candidates = $candidates->unique(fn ($candidate) => ($candidate['knowledge_observation_id'] ?? '').':'.data_get($candidate, 'chunk_id'))
+            ->filter(fn ($candidate) => (int) data_get($candidate, 'document.id') > 0)->values();
+        $size = config('agent.waves.batch_kb_source_reads', false) ? KbSourceReader::BATCH_SIZE : 1;
+        $reader = app(KbSourceReader::class);
+        for ($offset = 0; $offset < $candidates->count() && $remaining() > 0; $offset += count($batch)) {
+            $batch = $candidates->slice($offset, min($size, $remaining()))->all();
+            if ($run->usesSessionEvidence()) {
+                $batch = array_map(fn ($candidate) => [...$candidate, 'session_document_context' => true], $batch);
+            }
+            foreach ($reader->readCandidates($batch, $context->projectKey, $run->user, $filters, $diagnostics) as $key => $source) {
+                yield [$batch[$key], $source];
+            }
+        }
     }
 
     private function readIdentifiedSource(string $query, AgentRun $run, AgentExecutionContext $context, RetrievalFilters $filters,

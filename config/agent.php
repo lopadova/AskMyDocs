@@ -17,6 +17,7 @@ return [
         'process_concurrency' => max(1, (int) env('AGENT_WAVE_PROCESS_CONCURRENCY', 2)),
         'timeout_seconds' => max(1, (int) env('AGENT_WAVE_TIMEOUT_SECONDS', 45)),
         'exact_source_fast_path' => (bool) env('AGENT_EXACT_SOURCE_FAST_PATH', false),
+        'batch_kb_source_reads' => (bool) env('AGENT_BATCH_KB_SOURCE_READS', false),
         'exact_embedding_timeout_seconds' => max(1, (int) env('AGENT_EXACT_EMBEDDING_TIMEOUT_SECONDS', 10)),
         'minimum_dispatch_seconds' => max(1, (int) env('AGENT_WAVE_MINIMUM_DISPATCH_SECONDS', 5)),
     ],
