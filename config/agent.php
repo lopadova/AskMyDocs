@@ -11,6 +11,7 @@ return [
     'waves' => [
         'enabled' => (bool) env('AGENT_WAVES_ENABLED', true),
         'combined_initial_planning' => (bool) env('AGENT_COMBINED_INITIAL_PLANNING', true),
+        'combined_post_research_answer' => (bool) env('AGENT_COMBINED_POST_RESEARCH_ANSWER', false),
         'concurrency' => max(1, (int) env('AGENT_WAVE_CONCURRENCY', 10)),
         // A task boots a whole PHP application. Keep the default safe for the
         // 512 MiB development worker, independently of logical wave width.

@@ -7,6 +7,7 @@ namespace App\Agent\Waves;
 use App\Agent\AgentEventPublisher;
 use App\Agent\AgentExecutionContext;
 use App\Agent\AgentLoopOutcome;
+use App\Agent\AgentPostResearchResolution;
 use App\Agent\AgentRunControl;
 use App\Agent\AgentRunDeadline;
 use App\Agent\Budget\AgentBudgetTracker;
@@ -135,7 +136,11 @@ final class AgentWaveCoordinator
             $plannerContext = $sessionEvidence ? PromptConversationContext::turn($turnContext, sourceEvidenceOnly: true) : $turnContext;
             $start = microtime(true);
             try {
-                $plan = $initialPlan ?? $this->diagnostics->measure($run, 'planner.decide', fn () => app(\App\Ai\AgentChatModelScope::class)->withinBudget($planningSeconds, fn () => $this->planner->decide(
+                $combined = $initialPlan === null && $sessionEvidence && config('agent.waves.combined_post_research_answer', false)
+                    ? app(AgentPostResearchResolution::class)->resolve($run, $context, $question, $turnContext,
+                        $tools, $snapshot, $evidence, $completed, $budget->depthLevel(), $planningSeconds) : null;
+                $plan = $initialPlan ?? $combined
+                    ?? $this->diagnostics->measure($run, 'planner.decide', fn () => app(\App\Ai\AgentChatModelScope::class)->withinBudget($planningSeconds, fn () => $this->planner->decide(
                     $run, (int) $budget->snapshot()['iterations'], $question, $context, $tools, $snapshot, $evidence,
                     $this->history($completed, $depths), $results, json_encode([
                         'previous_context' => $plannerContext,

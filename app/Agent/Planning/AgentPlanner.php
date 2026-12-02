@@ -189,6 +189,34 @@ final readonly class AgentPlanner
             'tools' => array_values(array_map(static fn (AgentToolDefinition $tool): array => $tool->plannerPayload(), $tools))];
     }
 
+    public function postResearchContract(AgentExecutionContext $context, array $tools, AgentCapabilitySnapshot $snapshot, int $depth): array
+    {
+        return [
+            'actions' => $this->submissionTool()['function']['parameters']['properties']['actions'],
+            'instructions' => str_replace(
+                ['Return a structured plan through submit_agent_plan.',
+                    "The final answer must be written in {$context->locale}, but identifiers and API values must never be translated."],
+                ['When evidence is missing, submit the remaining searches with decision=tools. Otherwise submit a grounded draft with decision=answer. The ordinary planner handles insufficient outcomes.',
+                    'Keep identifiers and API values unchanged.'],
+                $this->systemPrompt($context, $snapshot, $depth, includeTenantInstructions: false, sessionEvidence: true)),
+            'tools' => array_values(array_map(static fn (AgentToolDefinition $tool): array => $tool->plannerPayload(), $tools)),
+        ];
+    }
+
+    public function validatePostResearchPlan(array $payload, string $question, AgentExecutionContext $context,
+        array $tools, AgentEvidenceEnvelope $evidence, array $completedActions, QuestionUnderstanding $intent): AgentPlan
+    {
+        $completedIds = array_values(array_filter(array_column($completedActions, 'id'), 'is_string'));
+        $plan = $this->parser->parse((new AgentPlanActionIdNormalizer)->normalize($payload, $completedIds),
+            $tools, (int) config('agent.planner.max_actions_per_plan', 8), $completedIds);
+        $guard = app(AgentIdentifierSources::class);
+        app(AgentPlanArgumentConstraints::class)->validate($plan, $tools,
+            $guard->required($tools) ? $guard->forContext($context, $evidence) : [], $intent->currentTargetIdentifiers());
+        $this->liveSourceCoverage->validate($question, $plan, $tools, $completedActions);
+
+        return $plan;
+    }
+
     private function systemPrompt(AgentExecutionContext $context, ?AgentCapabilitySnapshot $capabilities, int $depth = 3,
         bool $includeTenantInstructions = true, bool $sessionEvidence = false): string
     {
