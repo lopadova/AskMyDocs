@@ -30,6 +30,21 @@ sequenceDiagram
     C-->>U: {answer, citations, meta}  (or a typed refusal)
 ```
 
+## Two-call agent search
+
+The optional `AGENT_TWO_CALL_SEARCH` path uses one OpenRouter inference to
+interpret a request and plan its first search. It uses a second inference to
+select verified observations. Eligible text turns ask for an exact, complete
+named document or specific fields of one live API record with a declared
+identity. The server verifies the observed fields, checks source permissions
+and versions again before publication, and renders the values with citations.
+
+Requests that need semantic interpretation use the ordinary checks. The
+experimental path limits follow-up research to one extra wave within its
+answer budget and reports a partial result when that budget expires.
+The flag defaults to off. Reload configuration and restart both agent workers
+after changing it.
+
 ## Hybrid retrieval
 
 Retrieval never relies on vector similarity alone:

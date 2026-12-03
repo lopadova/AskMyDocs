@@ -311,6 +311,9 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
             }
             $state = (array) $locked->result_json;
             unset($state['post_research_resolution']);
+            if (($answer->grounding['route'] ?? null) === AgentTwoCallSearch::STATE) {
+                $state[AgentTwoCallSearch::STATE] = ['status' => 'verified', 'inference_requests' => 2];
+            }
             $locked->forceFill([
                 'status' => $status,
                 'result_json' => array_merge($state, [

@@ -26,7 +26,7 @@ final readonly class CollectedEvidenceAnswer
             ['operation' => 'render_collected_evidence', 'error_class' => get_class($failure->getPrevious() ?? $failure)]);
     }
 
-    public function present(string $question, QuestionUnderstanding $intent, array $evidence, string $locale): AgentAnswer
+    public function present(string $question, QuestionUnderstanding $intent, array $evidence, string $locale, string $reason = 'synthesis_unavailable'): AgentAnswer
     {
         $italian = str_starts_with($locale, 'it');
         $identifiers = $intent->targetIdentifiers();
@@ -42,6 +42,17 @@ final readonly class CollectedEvidenceAnswer
         $notice = $italian
             ? 'La sintesi è parziale. Le conclusioni che richiedono di incrociare queste fonti restano da verificare.'
             : 'This is a partial answer. Conclusions that depend on reconciling these sources still need verification.';
+        if ($reason === 'research_time_limit') {
+            $notice = $italian
+                ? 'Il tempo per completare la ricerca è terminato. Queste sono le informazioni raccolte finora.'
+                : 'The time allowed to complete the research expired. Here is the information collected so far.';
+            $openQuestions = array_slice(array_unique(array_filter(array_column($intent->subquestions, 'question'), 'is_string')), 0, 5);
+            if ($openQuestions !== []) {
+                $masker = app(\App\Services\Widget\WidgetPiiMasker::class);
+                $notice .= "\n\n".($italian ? 'Aspetti ancora da verificare' : 'Questions still to verify')."\n\n";
+                $notice .= implode("\n", array_map(fn (string $text) => '- '.$this->literal($masker->maskString($text)), $openQuestions));
+            }
+        }
         $sections[] = $notice;
         if ($excerpts !== []) {
             $heading = $italian ? '**Estratti dalle fonti raccolte**' : '**Excerpts from the collected sources**';
@@ -49,8 +60,8 @@ final readonly class CollectedEvidenceAnswer
                 fn (array $excerpt): string => '> '.$this->literal($excerpt['text']), $excerpts));
         }
         return new AgentAnswer(implode("\n\n", $sections), $locale, 'partial', $citations, $tools, [$notice],
-            grounding: ['status' => 'collected_evidence', 'reason' => 'synthesis_unavailable', 'claims' => [],
-                'source_excerpts' => $excerpts, 'recovery' => ['reason' => 'synthesis_unavailable'],
+            grounding: ['status' => 'collected_evidence', 'reason' => $reason, 'claims' => [],
+                'source_excerpts' => $excerpts, 'recovery' => ['reason' => $reason],
                 'coverage_validation' => AnswerCoverageEvaluator::unavailable($question, $intent->subquestions, 'skipped')]);
     }
 

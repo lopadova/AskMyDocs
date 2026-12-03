@@ -181,6 +181,9 @@ MEMORY;
             $schema['required'][] = 'initial_plan';
             $system .= "\n".$initialPlanning['instructions'];
         }
+        if ($initialPlanning['two_call_search'] ?? false) {
+            $system .= ' For a new request for exact current fields of one identified record, use a single direct lookup when the catalog supports it and use the exact field keys or declared field roles. For a request to reproduce one whole named source, use read_source and search for that exact title or document ID. General explanations, paraphrases, comparisons, conditions and recommendations are not direct lookups.';
+        }
         // Historical plans are not active requests. Keep navigation anchors and
         // actual user dialogue without replaying old output-shaped task graphs.
         $modelContext = $reasoningContext;
@@ -209,6 +212,7 @@ MEMORY;
                 [
                     'model' => (string) config('ai.question_preprocessor.model', 'openai/gpt-4o-mini'),
                     'temperature' => 0,
+                    ...($initialPlanning['two_call_search'] ?? false) && $correction === null ? ['cached_capabilities_only' => true] : [],
                     'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'chat_question_understanding', 'strict' => true, 'schema' => $schema]],
                 ],
             );
@@ -237,6 +241,9 @@ MEMORY;
             if ($initialPlanning !== null && is_array($data)) {
                 $initialPlan = is_array($data['initial_plan'] ?? null) ? $data['initial_plan'] : null;
                 unset($data['initial_plan']);
+                if (array_intersect_key($initialPlan ?? [], ['_two_call' => true, '_interpretation_tokens' => true]) !== []) {
+                    $initialPlan = null;
+                }
             }
             $interpretationRequired = array_diff($schema['required'], ['initial_plan']);
             if (! is_array($data)
@@ -382,7 +389,12 @@ MEMORY;
             if (($data['requires_research'] ?? null) === false) {
                 $queries = [];
             }
-            if (config('reasoning.selective_validation') && in_array($action,
+            $twoCallKind = ($initialPlanning['two_call_search'] ?? false) && $correction === null
+                && $response->provider === 'openrouter' && $response->promptTokens > 0
+                && $response->promptTokens <= (int) config('agent.two_call_search.interpretation_tokens')
+                && array_diff_key($proposedFocus, ['resolved_references' => true]) == array_diff_key($focus, ['resolved_references' => true])
+                ? \App\Agent\AgentTwoCallSearch::interpretationKind($question, $data, $focus, $initialPlan) : null;
+            if ($twoCallKind !== 'document' && config('reasoning.selective_validation') && in_array($action,
                 [QuestionAction::Provenance, QuestionAction::ReadSource, QuestionAction::Greeting, QuestionAction::Capabilities, QuestionAction::Clarify], true)) {
                 $failureStage = 'provider_unavailable';
                 $component = 'shortcut_operation';
@@ -437,7 +449,7 @@ MEMORY;
             }
             // A turn-level correction must not weaken the live part of a compound request.
             $current = ($deliverable['freshness'] ?? null) === 'current' || ($tasks[0]['deliverable']['freshness'] ?? null) === 'current';
-            if ($textSession && config('reasoning.selective_validation') && count($tasks) <= 1 && $current && $action !== QuestionAction::Recheck
+            if ($twoCallKind !== 'record' && $textSession && config('reasoning.selective_validation') && count($tasks) <= 1 && $current && $action !== QuestionAction::Recheck
                 && app(\App\Services\Chat\Reasoning\CurrentTaskVerifier::class)->asksOnlyForDocumentedInformation(
                     $question, $data['references_previous_turn'] ? ($reasoningContext ?? []) : []
                 )) {
@@ -471,6 +483,10 @@ MEMORY;
             }
             if ($initialPlan === null || ! $understanding->needsResearch()) {
                 return $understanding;
+            }
+            if ($twoCallKind !== null) {
+                $initialPlan['_two_call'] = $twoCallKind;
+                $initialPlan['_interpretation_tokens'] = $response->promptTokens;
             }
             return new QuestionUnderstanding($understanding->language, $understanding->intent, $understanding->kbQueries,
                 $understanding->mentions, $understanding->referencesPreviousTurn, $understanding->available,

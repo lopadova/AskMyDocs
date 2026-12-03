@@ -40,6 +40,41 @@ Evidence is reauthorized before each common decision and final synthesis retains
 the existing grounding checks. Context-only, provenance and clarification turns
 retain their existing handling.
 
+## Two-call search
+
+`AGENT_TWO_CALL_SEARCH=true` enables an experimental path for text chat with
+OpenRouter. It uses the combined initial plan and checks two cases after its
+first wave: a complete original matched by exact document ID or title, and one
+current record from a direct API lookup with declared identity fields and
+verifiable scalar fields. For example, an API schema can declare
+`x-field: status` on the actual status property.
+
+The second inference receives only the question and the observations selected
+by PHP. Its response is a list of IDs. PHP requires full coverage of that list,
+renders the values or original text, and retains the citations. The final
+worker reauthorizes the evidence and recomputes the fingerprint before it
+uses the saved selection. Resumption never repeats a reserved selection.
+The exact path also uses cached OpenRouter model metadata when available.
+
+Other questions use the regular planning and verification gates. With the
+experimental flag active, the follow-up budget after the first wave is 20
+seconds, with at most one more wave and time reserved for the answer. When
+that time runs out the worker delivers available evidence with an explicit
+partial status.
+
+The debug export records `initial_plan.interpretation_prompt_tokens`,
+`two_call_search.status`, and the second inference under `provider.synthesis`
+with operation `two_call_search`. A successful fast-path turn records
+`two_call_search.inference_requests=2`. The automated HTTP fixtures check
+the application sends only two inference requests, including when semantic
+validation is enabled, and count the business API lookup separately.
+
+To roll back, set `AGENT_TWO_CALL_SEARCH=false`, reload configuration and
+restart both agent worker queues. The rollout uses existing run checkpoints
+and requires no database migration. Compare the same questions in staging
+with the flag off and on. Record elapsed time to first source and final
+answer, inference calls, fast-path eligibility, coverage and citation quality.
+
 ## Limits and diagnostics
 
 `AGENT_WAVES_ENABLED` defaults to `true`; disabling it restores the previous

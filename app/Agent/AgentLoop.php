@@ -120,7 +120,10 @@ final readonly class AgentLoop
                     $locked = AgentRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail();
                     $run->forceFill(['result_json' => [...($locked->result_json ?? []), 'question_understanding' => $understanding->toArray(),
                         'capability_manifest' => ['hash' => $capabilitySnapshot->hash, 'capabilities' => $capabilitySnapshot->compact()],
-                        ...$understanding->initialPlan === null ? [] : ['initial_plan' => ['proposal' => $understanding->initialPlan,
+                        ...$understanding->initialPlan === null ? [] : ['initial_plan' => [
+                            'proposal' => array_diff_key($understanding->initialPlan, ['_two_call' => true, '_interpretation_tokens' => true]),
+                            ...isset($understanding->initialPlan['_two_call']) ? ['two_call_kind' => $understanding->initialPlan['_two_call'],
+                                'interpretation_prompt_tokens' => $understanding->initialPlan['_interpretation_tokens']] : [],
                             'capability_hash' => $capabilitySnapshot->hash, 'status' => 'pending']]]])->save();
                 });
             }

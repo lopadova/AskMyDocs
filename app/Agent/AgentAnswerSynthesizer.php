@@ -109,6 +109,47 @@ final readonly class AgentAnswerSynthesizer
                 ['status' => 'blocked', 'reason' => 'retrieval_profile_required'],
             );
         }
+        if ($run !== null && isset($run->result_json['initial_plan']['two_call_kind'])) {
+            if ($outcome->stopReason === AgentTwoCallSearch::STATE
+                && ($verified = app(AgentTwoCallSearch::class)->verified($run, $outcome->evidence)) !== null) {
+                $grounding = $this->grounding->validate($question, $evidence, $verified['claims']);
+                if ($grounding['valid']) {
+                    $claims = $grounding['claims'];
+                    $citations = $this->selectedDocuments($evidence['documents'], $claims);
+                    $body = implode("\n\n", array_column($claims, 'text'));
+                    $literal = htmlspecialchars($this->masker->maskString($body), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $answer = $citations === [] ? addcslashes($literal, '\\`*_{}[]()#+!|')
+                        : '> '.str_replace("\n", "\n> ", $literal);
+
+                    return new AgentAnswer($answer, $context->locale, 'complete', $citations, $this->selectedTools($evidence['api_tools'], $claims),
+                        grounding: ['status' => 'grounded', 'route' => AgentTwoCallSearch::STATE, 'provider' => $verified['provider'], 'model' => $verified['model'],
+                            'claims' => $claims, 'coverage_validation' => ['sufficient' => true, 'status' => 'verified_locally', 'tasks' => [[
+                                'question' => $question, 'status' => 'satisfied', 'next_action' => null,
+                                'source_document_ids' => array_column($citations, 'document_id'),
+                            ]]]]);
+                }
+            }
+            if ($outcome->stopReason === AgentTwoCallSearch::STATE) {
+                app(AgentTwoCallSearch::class)->beginFallback($run, 'source_changed_or_revoked');
+            }
+            // The compact second call independently checks a direct-read
+            // interpretation. Outside that path, restore the original gate.
+            if (data_get($run->result_json, 'initial_plan.two_call_kind') === 'document' && config('reasoning.selective_validation')) {
+                try {
+                    $matches = app(\App\Services\Chat\Reasoning\QuestionOperationVerifier::class)->matches(
+                        $question, QuestionAction::ReadSource, $understanding['focus'] ?? [], []);
+                } catch (\App\Decisions\DecisionException) {
+                    return new AgentAnswer(str_starts_with($context->locale, 'it')
+                        ? 'La verifica della lettura richiesta non è disponibile.' : 'Verification of the requested reading is unavailable.',
+                        $context->locale, 'partial', [], [], ['verification_unavailable'],
+                        grounding: ['status' => 'limited', 'reason' => 'verification_unavailable']);
+                }
+                if (! $matches) {
+                    return new AgentAnswer(str_starts_with($context->locale, 'it') ? 'Quale testo vuoi che legga nella fonte?' : 'Which text would you like me to read from the source?',
+                        $context->locale, 'partial', [], [], ['focus_ambiguous'], grounding: ['status' => 'clarify', 'reason' => 'focus_ambiguous']);
+                }
+            }
+        }
         $independent = ($understanding['independent_research'] ?? false) && config('reasoning.selective_validation');
         $sourceRead = $independent || $sessionFinal ? null : $this->readSingleSource($question, $context, $evidence, $mentions, $understanding);
         if ($sourceRead !== null) {

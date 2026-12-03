@@ -8,6 +8,13 @@ return [
         'release' => env('APP_RELEASE'),
     ],
     'tenant_instructions' => '',
+    'two_call_search' => [
+        'enabled' => (bool) env('AGENT_TWO_CALL_SEARCH', false),
+        'interpretation_tokens' => 4000,
+        'answer_tokens' => 8000,
+        'answer_timeout_seconds' => 8,
+        'fallback_timeout_seconds' => 20,
+    ],
     'waves' => [
         'enabled' => (bool) env('AGENT_WAVES_ENABLED', true),
         'combined_initial_planning' => (bool) env('AGENT_COMBINED_INITIAL_PLANNING', true),

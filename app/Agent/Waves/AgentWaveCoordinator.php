@@ -11,6 +11,7 @@ use App\Agent\AgentPostResearchResolution;
 use App\Agent\AgentResearchProgress;
 use App\Agent\AgentRunControl;
 use App\Agent\AgentRunDeadline;
+use App\Agent\AgentTwoCallSearch;
 use App\Agent\Budget\AgentBudgetTracker;
 use App\Agent\Capabilities\AgentCapabilitySnapshot;
 use App\Agent\Debug\RunDiagnostics;
@@ -105,6 +106,17 @@ final class AgentWaveCoordinator
                 $results['current_selection'] = $results['selected_row'] = $selected;
             }
             $this->checkpoint($run, $evidence, $completed, $results);
+            if (isset($run->result_json['initial_plan']['two_call_kind'])
+                && app(AgentTwoCallSearch::class)->afterWave($run, $context, $evidence, $completed)) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, AgentTwoCallSearch::STATE);
+            }
+            $waveCount = count($run->result_json['waves'] ?? []);
+            if ($waveCount > 0) app(AgentTwoCallSearch::class)->beginFallback($run, 'ordinary_research_required');
+            $fallbackSeconds = AgentTwoCallSearch::fallbackSeconds($run);
+            $answerReserve = (float) config('agent.finalization.provider_reserve_seconds', 10) + 3;
+            if ($fallbackSeconds !== null && ($waveCount >= 2 || $fallbackSeconds < $answerReserve)) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, 'bounded_research_finished');
+            }
             $depths = $sessionEvidence ? $this->executionDepths($run) : [];
             $readPlan = $sessionEvidence ? $this->documentGapPlan($run, $tools, $evidence, $completed) : null;
             $initialPlan = $readPlan ?? (data_get($run->result_json, 'initial_plan.status') === 'pending'
@@ -115,6 +127,9 @@ final class AgentWaveCoordinator
             $planningSeconds = $sessionEvidence ? (float) config('agent.synthesis.request_timeout_seconds', 60)
                 : ($initialPlan !== null ? 0 : max((float) config('agent.planner.time_reserve_seconds', 30),
                     (int) ($budget->snapshot()['last_planning_ms'] ?? 0) / 1000));
+            if ($fallbackSeconds !== null) {
+                $planningSeconds = min($planningSeconds, max(1, $fallbackSeconds - $answerReserve));
+            }
             // A useful observation must not be abandoned merely because the
             // planning estimate exceeds the remaining collection allowance.
             // Bound the actual requests (including correction) instead, still
@@ -179,6 +194,10 @@ final class AgentWaveCoordinator
             $run->forceFill(['plan_json' => $plan->jsonSerialize()])->save();
             $this->events->publish($run, 'plan.ready', data: ['decision' => $plan->decision, 'actions' => count($plan->actions)]);
             if (! $plan->shouldCallTools()) return new AgentLoopOutcome($plan->decision, $evidence, $completed);
+            $fallbackSeconds = AgentTwoCallSearch::fallbackSeconds($run);
+            if ($fallbackSeconds !== null && $fallbackSeconds < $answerReserve + 3) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, 'bounded_research_finished');
+            }
 
             // Planning can exceed its estimate. Check again before reserving calls
             // or creating executions, keeping the collected evidence for synthesis.
@@ -319,6 +338,7 @@ final class AgentWaveCoordinator
             $this->events->publish($run, 'wave.started', data: $wave);
             $started = microtime(true);
             $waveTimeout = $sessionEvidence ? null : min((float) config('agent.waves.timeout_seconds', 45), $this->researchTimeRemaining($run, $budget));
+            if ($fallbackSeconds !== null) $waveTimeout = min($waveTimeout ?? INF, $fallbackSeconds - $answerReserve);
             $observations = $this->diagnostics->measure($run, 'wave.execute', function () use ($tasks, $run, $waveTimeout, $sessionEvidence): array {
                 $observations = [];
                 $batches = $sessionEvidence ? array_chunk($tasks, AgentWaveExecutor::concurrency(), true) : [$tasks];
@@ -428,7 +448,7 @@ final class AgentWaveCoordinator
             $this->events->publish($run, 'wave.completed', data: $wave);
             if ($interactions !== []) return $this->awaitInteractions($run, $evidence, $completed);
             if ($confirmation !== null) return $this->awaitBudget($run, $evidence, $completed, $confirmation);
-            if ($sessionEvidence && app(AgentRunDeadline::class)->activeRemaining($context) !== null
+            if ($sessionEvidence && $fallbackSeconds === null && app(AgentRunDeadline::class)->activeRemaining($context) !== null
                 && config('queue.connections.'.config('queue.default').'.driver') !== 'sync') {
                 DB::transaction(function () use ($run): void {
                     $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($run->id);
