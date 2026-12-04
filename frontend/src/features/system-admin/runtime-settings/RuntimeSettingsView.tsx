@@ -1,12 +1,14 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Info } from 'lucide-react';
+import { BookOpen, Cpu, MessageSquare } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { useUiTranslation } from '../../../lib/ui-locale';
 import {
     changeRuntimeSetting, listRuntimeSettings, type RuntimeSetting, type SettingAction, type SettingValue,
 } from './runtime-settings.api';
-import { PROVIDER_NAMES, RESULT_LABELS, RUNTIME_FIELDS, RUNTIME_GROUPS, SOURCE_LABELS } from './runtime-settings-copy';
+import { KB_GROUPS, PROVIDER_CARDS, PROVIDER_NAMES, RESULT_LABELS, RUNTIME_FIELDS, SOURCE_LABELS } from './runtime-settings-copy';
+import { DeploymentSettingsCard } from './DeploymentSettingsCard';
+import { SettingHelp } from './SettingHelp';
 import './runtime-settings.css';
 
 export function RuntimeSettingsView() {
@@ -14,35 +16,72 @@ export function RuntimeSettingsView() {
     const query = useQuery({ queryKey: ['platform-runtime-settings'], queryFn: listRuntimeSettings, retry: false });
     const data = query.data;
 
+    function fields(keys: string[]) {
+        return <div className="runtime-fields">
+            {keys.map((key) => data?.fields[key] && <RuntimeField key={key}
+                settingKey={key} field={data.fields[key]} disabled={!data.available}
+                refresh={async () => { await query.refetch(); }} />)}
+        </div>;
+    }
+
     return <div className="runtime-settings">
         <header className="runtime-heading">
             <h1>{t('Platform runtime settings')}</h1>
-            <p>{t('Manage shared defaults for AI providers and the Knowledge Base.')}</p>
+            <p>{t('Set platform defaults for chat and the Knowledge Base, and check deployment-managed settings.')}</p>
         </header>
+        <nav aria-label={t('Settings sections')} className="runtime-index">
+            {data && <>
+                <a href="#default-chat">{t('Default chat')}</a>
+                <a href="#ai-providers">{t('AI providers')}</a>
+                <a href="#knowledge-base">{t('Knowledge Base settings')}</a>
+            </>}
+            <a href="#deploy-settings">{t('Managed by deployment')}</a>
+        </nav>
+
         {query.isLoading && <p role="status">{t('Loading settings…')}</p>}
-        {query.isError && <p role="alert">{t('Could not load settings.')}{' '}
+        {query.isError && <p className="runtime-feedback" role="alert">{t('Could not load settings.')}{' '}
             <Button size="sm" onClick={() => void query.refetch()}>{t('Retry')}</Button>
         </p>}
         {data && <>
-            {!data.available && <p role="alert">{t('Runtime storage is unavailable.')}</p>}
-            <nav aria-label={t('Settings sections')} className="runtime-index">
-                {RUNTIME_GROUPS.map((group) => <a key={group.id} href={`#${group.id}`}>{t(group.title)}</a>)}
-            </nav>
-            {RUNTIME_GROUPS.map((group) => <section key={group.id} className="runtime-domain" aria-labelledby={group.id}>
-                <header>
-                    <h2 id={group.id}>{t(group.title)}</h2>
-                    <p>{t(group.intro)}</p>
+            {!data.available && <p className="runtime-feedback" role="alert">{t('Runtime storage is unavailable.')}</p>}
+            <section id="default-chat" className="runtime-card runtime-chat-default" aria-labelledby="default-chat-title">
+                <header className="runtime-card-heading">
+                    <span className="runtime-card-icon"><MessageSquare size={19} aria-hidden /></span>
+                    <h2 id="default-chat-title">{t('Default chat')}</h2>
                 </header>
-                <div className="runtime-grid">
-                    {group.sections.map((section) => <section key={section.id} className="runtime-card" aria-labelledby={section.id}>
-                        <h3 id={section.id}>{t(section.title)}</h3>
-                        {section.fields.map((id) => data.fields[id] && <RuntimeField key={id}
-                            settingKey={id} field={data.fields[id]} disabled={!data.available}
-                            refresh={async () => { await query.refetch(); }} />)}
+                {fields(['ai.default'])}
+            </section>
+
+            <section id="ai-providers" className="runtime-domain" aria-labelledby="ai-providers-title">
+                <header className="runtime-domain-heading">
+                    <h2 id="ai-providers-title">{t('AI providers')}</h2>
+                    <p>{t('Set each provider’s text model and manage its write-only credential.')}</p>
+                </header>
+                <div className="runtime-provider-list">
+                    {PROVIDER_CARDS.map(({ id, title, fields: keys }) => <section key={id} className="runtime-card" aria-labelledby={id}>
+                        <header className="runtime-card-heading">
+                            <span className="runtime-card-icon"><Cpu size={19} aria-hidden /></span>
+                            <h3 id={id}>{title}</h3>
+                        </header>
+                        {fields(keys)}
                     </section>)}
                 </div>
-            </section>)}
+            </section>
+
+            <section id="knowledge-base" className="runtime-card" aria-labelledby="knowledge-base-title">
+                <header className="runtime-card-heading">
+                    <span className="runtime-card-icon"><BookOpen size={19} aria-hidden /></span>
+                    <div><h2 id="knowledge-base-title">{t('Knowledge Base settings')}</h2>
+                        <p>{t('Tune Markdown ingestion, embedding reuse, and retrieval.')}</p>
+                    </div>
+                </header>
+                {KB_GROUPS.map(({ id, title, fields: keys }) => <section key={id} className="runtime-subgroup" aria-labelledby={id}>
+                    <h3 id={id}>{t(title)}</h3>
+                    {fields(keys)}
+                </section>)}
+            </section>
         </>}
+        <DeploymentSettingsCard />
     </div>;
 }
 
@@ -94,18 +133,19 @@ function RuntimeField({ settingKey, field, disabled, refresh }: {
     return <form className="runtime-field" onSubmit={submit}>
         <div className="runtime-field-title">
             <label htmlFor={id}>{t(copy.label)}</label>
-            <FieldHelp label={t('About {field}', { field: t(copy.label) })}>
+            <SettingHelp label={t('About {field}', { field: t(copy.label) })}>
                 <p>{t(copy.detail)}</p>
                 <p>{t('Shipped default · {value}', { value: t(copy.defaultValue) })}</p>
                 {field.min !== undefined && field.max !== undefined
                     && <p>{t('Accepted range · {min} to {max}', { min: field.min, max: field.max })}</p>}
                 <p>{t('Applies to subsequent requests and jobs without a restart.')}</p>
-            </FieldHelp>
+            </SettingHelp>
         </div>
         <p id={`${id}-hint`} className="runtime-hint">{t(copy.hint)}</p>
         <div id={`${id}-source`} className="runtime-status">
             <span className="runtime-source">{t(SOURCE_LABELS[field.source])}</span>
-            {!secret && <span>{t('Effective · {value}', { value: display(field.value) })}</span>}
+            {secret ? <span>{t(field.source === 'absent' ? 'No key configured' : 'Key configured')}</span>
+                : <span className="runtime-effective">{t('Effective · {value}', { value: display(field.value) })}</span>}
             {field.source === 'db' && (secret || field.value !== field.fallback)
                 && <span>{t('Fallback · {source}', { source: t(SOURCE_LABELS[field.fallback_source]) })}
                     {!secret && <> · {display(field.fallback)}</>}
@@ -159,24 +199,4 @@ function RuntimeInput({ id, field, disabled }: { id: string; field: RuntimeSetti
         required={field.type !== 'text'} autoComplete={secret ? 'new-password' : 'off'}
         spellCheck={false} min={numeric ? field.min : undefined} max={numeric ? field.max : undefined}
         maxLength={numeric ? undefined : field.max} step={numeric ? (field.type === 'int' ? 1 : 'any') : undefined} />;
-}
-
-function FieldHelp({ label, children }: { label: string; children: React.ReactNode }) {
-    const id = useId();
-    const [hovered, setHovered] = useState(false);
-    const [expanded, setExpanded] = useState(false);
-    const open = expanded || hovered;
-    return <div className="runtime-info"
-        onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHovered(true); }}
-        onPointerLeave={() => setHovered(false)}
-        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}
-        onKeyDown={(event) => {
-            if (event.key === 'Escape') { setExpanded(false); setHovered(false); }
-        }}>
-        <Button size="sm" variant="quiet" iconOnly aria-label={label} aria-controls={id} aria-expanded={open}
-            onClick={() => { setExpanded(!expanded); setHovered(false); }}>
-            <Info size={15} aria-hidden />
-        </Button>
-        <div className="runtime-info-panel" id={id} hidden={!open}>{children}</div>
-    </div>;
 }
