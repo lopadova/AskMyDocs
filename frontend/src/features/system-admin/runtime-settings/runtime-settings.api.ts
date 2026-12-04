@@ -43,3 +43,17 @@ export async function changeRuntimeSetting(key: string, action: SettingAction, r
         return 'failed';
     }
 }
+
+export type DeploymentSource = Exclude<SettingSource, 'db' | 'absent'> | 'config' | 'schema';
+
+export interface DeploymentSetting {
+    source: DeploymentSource;
+    state: 'available' | 'unknown' | 'hidden' | 'none' | 'model_defined' | 'not_applicable';
+    value: string | number | null;
+    selection?: 'explicit' | 'inherited' | 'automatic';
+}
+
+export async function listDeploymentSettings() {
+    const { data } = await api.get<{ fields: Record<string, DeploymentSetting> }>(`${url}/deploy`);
+    return data.fields;
+}

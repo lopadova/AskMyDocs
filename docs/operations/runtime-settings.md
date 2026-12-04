@@ -58,3 +58,29 @@ Per rigenerare l’inventario in `storage/app/runtime-settings-inventory`, esegu
 2. Verificare in web e queue worker origine, precedenze e revoca. Importare un valore per volta. Per sovrascrivere una riga, confermare con la revisione appena visualizzata. La stessa importazione ripetuta conserva una sola riga attiva e non aggiunge una seconda voce di audit.
 3. Per tornare al fallback selezionare **Torna al valore di ambiente** o **Rimuovi l’override**. La scrittura e l’audit di attore, chiave, azione e orario sono nella stessa transazione. Il ripristino preserva le righe di audit.
 4. Prima di pianificare una rimozione ENV, verificare gli usi condivisi nei package, predisporre la reversibilità sul gestore dei segreti e provare il cambio con `config:cache` e worker in esecuzione. Per una regressione del codice, ripristinare il rilascio precedente mantenendo config ed ENV disponibili. Eseguire il down della migrazione solo quando si è scelto di rimuovere anche override e audit.
+
+## Revisione del pannello e diagnostica del deploy
+
+La pagina `/app/system/runtime-settings` usa le schede **Chat predefinita**, **OpenAI**, **Anthropic**, **Google Gemini**, **OpenRouter**, **Regolo**, **Impostazioni della Knowledge Base** e **Gestite dal deploy**. Ciascun provider ha la propria scheda. La scheda Knowledge Base raggruppa ingestione, cache degli embedding e recupero. Le chiavi API mostrano stato e provenienza e usano un campo di sola scrittura. Le cinque integrazioni usano i nomi dei brand con la stessa icona locale della categoria, in assenza di asset approvati nel progetto.
+
+L’indice della pagina porta direttamente al compito. Nella stessa scheda, il valore effettivo e la provenienza precedono il controllo, il salvataggio e le azioni secondarie. Le conferme ricevono il focus all’apertura. Le informazioni si possono aprire con mouse, tastiera o tocco. Su mobile i campi si impilano. Su schermi larghi i campi disponibili occupano la riga, con schede di altezza naturale. La pagina riusa i token dell’app, i pulsanti condivisi e le traduzioni IT/EN.
+
+### Gestite dal deploy
+
+`GET /api/system-admin/runtime-settings/deploy` è autorizzato da `platform.admin` e risponde con una proiezione fissa. Il pannello lo carica anche se la tabella degli override runtime manca. Il percorso di scrittura mantiene la propria allowlist delle 19 chiavi. Salvataggio, importazione e rimozione sono rifiutati per le chiavi diagnostiche e un’eventuale riga DB estranea alla allowlist viene ignorata.
+
+| Voce diagnostica | Origine ed effetto verificati | Modifica operativa |
+| --- | --- | --- |
+| Provider embedding | Il selettore di `AiManager` distingue il provider esplicito, il default chat del deploy e il fallback automatico. Il fallback usa la disponibilità delle credenziali tramite la risoluzione AI già in uso. | Cambiare `AI_EMBEDDINGS_PROVIDER` nel deploy e coordinare il passaggio con il ricalcolo dei vettori. |
+| Modello e dimensioni richieste | I getter usati da `PendingEmbeddingsGeneration` indicano il modello e le dimensioni della richiesta. Il gateway Regolo omette il parametro dimensioni, quindi il pannello indica che le determina il modello. Il provider di test riporta le dimensioni del suo vettore deterministico. | Verificare modello, parametri del driver e compatibilità della risposta prima di cambiare il deploy. |
+| Dimensioni attese e larghezze installate | `KB_EMBEDDINGS_DIMENSIONS` è l’aspettativa operativa. Il catalogo PostgreSQL mostra separatamente le colonne pgvector di `knowledge_chunks` ed `embedding_cache`. Su SQLite la lettura delle larghezze di schema risulta non applicabile. | Coordinare configurazione, migrazioni vettoriali, ricalcolo dei segmenti, ricostruzione dell’indice e della cache. |
+| Disco e prefisso delle fonti | `KbUploadStagingService` e `CanonicalWriter` usano `kb.sources.disk` e `kb.sources.path_prefix`. La vista mostra gli alias logici standard. Alias personalizzati e prefissi configurati sono rappresentati dal solo stato e dalla provenienza. I riferimenti già registrati e gli override di progetto possono usare altri dischi. | Migrare gli oggetti e verificare i riferimenti prima di modificare `KB_FILESYSTEM_DISK` o `KB_PATH_PREFIX`. |
+| Dizionario full-text | `KbSearchService` usa `KB_FTS_LANGUAGE` come fallback. La migrazione di `idx_chunks_fts` lo usa nell’espressione GIN. Il pannello legge separatamente il dizionario dall’indice PostgreSQL valido, quando disponibile. | Aggiornare la configurazione e ricreare l’indice GIN con una migrazione coerente. |
+
+I metadati di origine sono acquisiti durante il caricamento della configurazione e persistono con `config:cache`. Le origini indeterminate sono dichiarate tali. La proiezione espone soltanto scalari consentiti. Per lo storage evita dati del bucket, URL, credenziali e mappe per progetto. Le dimensioni richieste all’SDK descrivono il contratto della richiesta. L’output di un provider remoto richiede una verifica separata.
+
+### Collaudo della revisione
+
+- PHPUnit copre il permesso globale, i selettori arbitrari, le tre operazioni di scrittura rifiutate per ogni chiave diagnostica, l’assenza di aggiornamenti e audit e i valori sintetici esclusi dal payload. I test di regressione coprono gli override scrivibili, le credenziali e le precedenze tenant.
+- Una singola istanza PostgreSQL temporanea ha verificato, con configurazione compilata e variabili sintetiche rimosse dal processo lettore, larghezze pgvector diverse nelle due colonne e un dizionario GIN diverso dalla configurazione corrente.
+- Vitest e TypeScript verificano i componenti. Chromium apre la route autenticata del bundle di produzione tramite API sintetiche e traffico esterno bloccato. Il collaudo usa 1280 e 390 pixel, IT/EN, tema chiaro e scuro, RTL forzato e interazioni con tastiera, mouse e tocco. Gli screenshot locali sono in `storage/app/runtime-deployment-preview`.

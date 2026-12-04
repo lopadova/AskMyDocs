@@ -105,6 +105,29 @@ class AiManager
 
     public function embeddingsProvider(): AiProviderInterface
     {
+        ['provider' => $provider, 'selection' => $selection] = $this->embeddingsSelection();
+
+        if ($selection === 'automatic') {
+            $defaultName = config('ai.default', 'openai');
+            Log::warning('ai.embeddings_provider auto-selected fallback — verify the vector dimension matches the pgvector column.', [
+                'chat_provider' => $defaultName,
+                'embeddings_provider' => $provider->name(),
+                'reason' => "chat provider [{$defaultName}] does not support embeddings",
+                'expected_dimensions' => config('kb.embeddings_dimensions'),
+            ]);
+        }
+
+        return $provider;
+    }
+
+    /**
+     * Resolve the live adapter and how it was selected without generating
+     * embeddings or logging a fallback warning on a diagnostics request.
+     *
+     * @return array{provider: AiProviderInterface, selection: 'explicit'|'inherited'|'automatic'}
+     */
+    public function embeddingsSelection(): array
+    {
         $explicit = config('ai.embeddings_provider');
 
         if ($explicit !== null && $explicit !== '') {
@@ -117,7 +140,7 @@ class AiManager
                 );
             }
 
-            return $provider;
+            return ['provider' => $provider, 'selection' => 'explicit'];
         }
 
         // The deploy default remains tied to the existing vector schema.
@@ -125,26 +148,13 @@ class AiManager
         $defaultProvider = $this->provider($defaultName);
 
         if ($defaultProvider->supportsEmbeddings()) {
-            return $defaultProvider;
+            return ['provider' => $defaultProvider, 'selection' => 'inherited'];
         }
 
         $fallback = $this->autoSelectEmbeddingsProvider();
 
         if ($fallback !== null) {
-            // M5 — warning, not info: an auto-selected embeddings provider
-            // can have a DIFFERENT vector dimension than the configured
-            // pgvector column (e.g. gemini 768 vs the 1536-dim schema). That
-            // silently corrupts ingest writes, so this must be visible at
-            // the default log level, with the expected dimension surfaced
-            // for the operator to cross-check against KB_EMBEDDINGS_DIMENSIONS.
-            Log::warning('ai.embeddings_provider auto-selected fallback — verify the vector dimension matches the pgvector column.', [
-                'chat_provider' => $defaultName,
-                'embeddings_provider' => $fallback->name(),
-                'reason' => "chat provider [{$defaultName}] does not support embeddings",
-                'expected_dimensions' => config('kb.embeddings_dimensions'),
-            ]);
-
-            return $fallback;
+            return ['provider' => $fallback, 'selection' => 'automatic'];
         }
 
         throw new InvalidArgumentException(

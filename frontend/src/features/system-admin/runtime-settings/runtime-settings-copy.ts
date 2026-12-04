@@ -6,37 +6,23 @@ export const PROVIDER_NAMES: Record<string, string> = {
     regolo: 'Regolo',
 };
 
-export const RUNTIME_GROUPS = [
+export const PROVIDER_CARDS = Object.entries(PROVIDER_NAMES).map(([id, title]) => ({
+    id,
+    title,
+    fields: [
+        `ai.providers.${id}.models.text.default`,
+        `ai.providers.${id}.key`,
+        ...(id === 'openrouter' ? ['ai.providers.openrouter.x_title'] : []),
+    ],
+}));
+
+export const KB_GROUPS = [
+    { id: 'kb-ingestion', title: 'Ingestion and indexing', fields: ['kb.chunking.overlap_tokens'] },
+    { id: 'kb-embeddings', title: 'Embedding cache', fields: ['kb.embedding_cache.enabled', 'kb.embedding_cache.retention_days'] },
     {
-        id: 'ai',
-        title: 'AI providers',
-        intro: 'Choose the default chat provider and manage each integration.',
-        sections: [
-            { id: 'ai-default', title: 'Default chat routing', fields: ['ai.default'] },
-            ...Object.entries(PROVIDER_NAMES).map(([id, title]) => ({
-                id,
-                title,
-                fields: [
-                    `ai.providers.${id}.models.text.default`,
-                    `ai.providers.${id}.key`,
-                    ...(id === 'openrouter' ? ['ai.providers.openrouter.x_title'] : []),
-                ],
-            })),
-        ],
-    },
-    {
-        id: 'knowledge-base',
-        title: 'Knowledge Base settings',
-        intro: 'Tune Markdown ingestion, embedding reuse, and retrieval.',
-        sections: [
-            { id: 'kb-ingestion', title: 'Ingestion and indexing', fields: ['kb.chunking.overlap_tokens'] },
-            { id: 'kb-embeddings', title: 'Embedding cache', fields: ['kb.embedding_cache.enabled', 'kb.embedding_cache.retention_days'] },
-            {
-                id: 'kb-retrieval',
-                title: 'Retrieval and ranking',
-                fields: ['kb.default_limit', 'kb.default_min_similarity', 'kb.reranking.enabled', 'kb.prompt.timezone'],
-            },
-        ],
+        id: 'kb-retrieval',
+        title: 'Retrieval and ranking',
+        fields: ['kb.default_limit', 'kb.default_min_similarity', 'kb.reranking.enabled', 'kb.prompt.timezone'],
     },
 ];
 
