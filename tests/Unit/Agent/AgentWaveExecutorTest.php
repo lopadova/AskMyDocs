@@ -98,6 +98,35 @@ class AgentWaveExecutorTest extends TestCase
         $this->assertSame('finished', $results[1]);
     }
 
+    public function test_observes_completed_result_before_a_slow_process_can_finish(): void
+    {
+        config(['agent.waves.concurrency' => 2, 'agent.waves.process_concurrency' => 2, 'agent.waves.timeout_seconds' => 8]);
+        $receipt = sys_get_temp_dir().'/wave-first-receipt-'.bin2hex(random_bytes(8));
+        $arrival = [];
+        try {
+            $results = app(AgentWaveExecutor::class)->run([
+                'slow' => static function () use ($receipt) {
+                    $deadline = microtime(true) + 4;
+                    while (! is_file($receipt) && microtime(true) < $deadline) {
+                        usleep(10000);
+                    }
+
+                    return is_file($receipt) ? 'released by first observation' : 'callback arrived too late';
+                },
+                'fast' => static fn () => 'first',
+            ], forceProcess: true, onResult: static function ($key, $result) use ($receipt, &$arrival): void {
+                $arrival[] = $key;
+                if ($key === 'fast' && $result === 'first') {
+                    file_put_contents($receipt, 'verified');
+                }
+            });
+            $this->assertSame(['fast', 'slow'], $arrival);
+            $this->assertSame('released by first observation', $results['slow']);
+        } finally {
+            if (is_file($receipt)) unlink($receipt);
+        }
+    }
+
     public function test_the_managed_process_is_the_task_process(): void
     {
         config(['agent.waves.timeout_seconds' => 15]);

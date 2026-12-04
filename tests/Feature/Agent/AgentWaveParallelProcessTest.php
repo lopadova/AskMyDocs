@@ -162,7 +162,8 @@ final class ForkedWaveExecutor extends AgentWaveExecutor
 {
     public function __construct(private string $directory) {}
 
-    public function run(array $tasks, bool $forceProcess = false, ?\Closure $diagnostics = null, ?float $timeoutSeconds = null): array
+    public function run(array $tasks, bool $forceProcess = false, ?\Closure $diagnostics = null, ?float $timeoutSeconds = null,
+        ?\Closure $onResult = null): array
     {
         DB::disconnect('wave_parallel');
         $children = [];

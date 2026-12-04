@@ -134,6 +134,10 @@ final readonly class AgentSessionResearch
 
     public function reassess(AgentRun $run, AgentExecutionContext $context): AgentLoopOutcome
     {
+        if (isset($run->result_json[AgentProgressiveOrders::STATE])) {
+            return new AgentLoopOutcome('request_research', $this->evidence->empty(), []);
+        }
+
         // No collection has started for this turn. Rebuild from the latest
         // authorized session sources, including the preceding FIFO owner's result.
         $evidence = $this->evidence->empty();

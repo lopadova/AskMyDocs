@@ -3,6 +3,7 @@ import { useUiTranslation } from '../../lib/ui-locale';
 import { MessageBubble } from './MessageBubble';
 import { AgentActivityBar } from './AgentActivityBar';
 import { AgentResearchRibbon } from './AgentResearchRibbon';
+import { OrderLookupAnswer } from './OrderLookupAnswer';
 import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
 import { EditorialArtwork } from '../../components/editorial/EditorialArtwork';
@@ -281,6 +282,9 @@ export function MessageThread({
                     for (const event of agentEvents) {
                         if (event.conversation_id != null && event.conversation_id !== conversationId) continue;
                         liveRuns.add(event.run_id);
+                        if (finalRuns.has(event.run_id) && Object.hasOwn(event.data, 'order_lookup')
+                            && [...(eventsByRun.get(event.run_id)?.values() ?? [])].some((saved) =>
+                                Object.hasOwn(saved.data, 'order_lookup') && saved.sequence >= event.sequence)) continue;
                         record(event);
                     }
                     const orphanRibbons = new Set<string>();
@@ -329,6 +333,8 @@ export function MessageThread({
                             && !questionsByRun.has(messageRunId) && !orphanRibbons.has(messageRunId);
                         if (renderBeforeAnswer) orphanRibbons.add(messageRunId);
                         const showUnderQuestion = m.role === 'user' && showLive;
+                        const orders = <OrderLookupAnswer events={events} finalAnswer={hasFinalAnswer}
+                            active={runActive} paused={runPaused} onOpenSource={onOpenSource} />;
                         const renderRibbon = (information?: ReactNode) => (
                             <AgentResearchRibbon key={messageRunId} events={events} active={runActive} paused={runPaused}
                                 answered={hasFinalAnswer} information={information} onOpenSource={onOpenSource}
@@ -351,6 +357,7 @@ export function MessageThread({
                                 projectKey={projectKey}
                                 streaming={streaming}
                                 activityInfo={activityInfo}
+                                orderLookup={m.role === 'assistant' && !metadata?.session_interim ? orders : undefined}
                                 onRegenerate={regenerateHandler}
                                 onBranch={branchHandler}
                                 onEditSubmit={editHandler}
@@ -373,6 +380,7 @@ export function MessageThread({
                                 )}
                                 {m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
                                     ? withHistory(renderMessage) : renderMessage()}
+                                {m.role === 'user' && !hasFinalAnswer && orders}
                                 {showUnderQuestion && withHistory((information) => renderRibbon(hasFinalAnswer ? undefined : information))}
                                 {m.role === 'user' && !showUnderQuestion && !hasFinalAnswer && activity.length > 0
                                     && withHistory((information) => <div className="agent-research-history-only">{information}</div>)}

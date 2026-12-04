@@ -1747,6 +1747,18 @@ textarea:focus-visible {
 .agent-progressive-content summary:focus-visible { outline: 2px solid var(--accent-a); outline-offset: 2px; }
 .agent-progressive-content blockquote { margin: 0; padding: 8px 12px; border-inline-start: 2px solid var(--panel-border); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 @media (max-width: 600px) { .agent-progressive-answer { padding: 12px; } }
+
+.agent-order-lookup { margin-block: 12px; overflow-wrap: anywhere; min-width: 0; color: var(--fg-1); }
+.agent-order-lookup ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.agent-order-lookup li { display: grid; gap: 5px; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 10px; background: var(--panel-solid); }
+.agent-order-lookup h3, .agent-order-lookup p, .agent-order-lookup figure { margin: 0; }
+.agent-order-lookup .agent-progressive-status { margin-block-end: 8px; }
+.agent-order-lookup h3 { font-size: 15px; font-weight: 650; }
+.agent-order-lookup figure { border-inline-start: 2px solid var(--panel-border); padding-inline-start: 10px; }
+.agent-order-lookup blockquote { margin: 0 0 4px; }
+.agent-order-lookup figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agent-order-attribution { color: var(--fg-2); font-size: 13px; }
+.agent-order-attribution cite { font-style: normal; }
 .agent-research-tasks {
   padding: 16px 18px;
   border-bottom: 1px solid var(--panel-border-strong);

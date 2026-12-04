@@ -19,7 +19,8 @@ final class AgentToolReferences
         $scope = fn () => AgentRun::query()->forTenant($conversation->tenant_id)
             ->where('conversation_id', $conversation->id)->where('user_id', $conversation->user_id)
             ->where('channel', 'chat')->where('actor_type', 'user')->where('actor_id', (string) $conversation->user_id);
-        $parents = $scope()->whereIn('id', $runIds)->get(['id', 'result_json']);
+        $parents = $scope()->whereIn('id', $runIds)->get(['id', 'result_json'])
+            ->reject(fn (AgentRun $run) => isset($run->result_json[AgentProgressiveOrders::STATE]));
         $owners = $parents->mapWithKeys(fn ($run) => [$run->id => $run->id])->all();
         $children = $parents->flatMap(fn ($run) => data_get($run->result_json, 'research_runs', []))->unique()->all();
         if ($children !== []) {

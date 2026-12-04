@@ -67,7 +67,9 @@ final readonly class AgentEventStream
             // Drain the actual log, not a counter that an old worker may have
             // rewound. In particular, do not stop after only the first 100 frames.
             if ($run->isTerminal() && ! $run->events()->where('sequence', '>', $cursor)->exists()) {
-                if (! $sentTerminal && in_array($run->status, [AgentRun::STATUS_FAILED, AgentRun::STATUS_CANCELLED], true)) {
+                $ordersEnded = isset($run->result_json[AgentProgressiveOrders::STATE])
+                    && ($run->events()->where('type', 'run.'.$run->status)->exists() || $afterSequence > (int) $run->last_sequence);
+                if (! $sentTerminal && ! $ordersEnded && in_array($run->status, [AgentRun::STATUS_FAILED, AgentRun::STATUS_CANCELLED], true)) {
                     // A crash may persist failure before publishing its event.
                     // This read-only transport snapshot closes the client stream;
                     // it does not rewrite history, rerun research or expose errors/payloads.
@@ -77,7 +79,8 @@ final readonly class AgentEventStream
                     $data = json_encode([
                         'run_id' => $run->run_id, 'conversation_id' => $run->conversation_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
                         ...$copy, 'progress' => null, 'can_cancel' => false,
-                        'data' => ['status_snapshot' => true], 'created_at' => $run->updated_at?->toIso8601String(),
+                        'data' => ['status_snapshot' => true, ...app(AgentProgressiveOrders::class)->terminalSnapshot($run)],
+                        'created_at' => $run->updated_at?->toIso8601String(),
                     ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                     yield "id: {$cursor}\nevent: {$type}\ndata: {$data}\n\n";
                 }

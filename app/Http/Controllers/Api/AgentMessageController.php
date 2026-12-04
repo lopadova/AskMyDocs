@@ -65,6 +65,7 @@ final class AgentMessageController extends Controller
             : $this->selectionModelMessage($selection, $context->locale);
         $input = [
             'question' => $question,
+            ...! $request->routeIs('api.chat.*') ? ['web_text_turn' => true] : [],
             'filters' => is_array($validated['filters'] ?? null) ? $validated['filters'] : [],
             'session_evidence' => (bool) config('agent.waves.enabled', true),
             'concurrent_session' => config('agent.waves.enabled', true) && ! isset($validated['qa'])

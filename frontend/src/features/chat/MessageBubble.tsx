@@ -51,6 +51,7 @@ export interface MessageBubbleProps {
     projectKey?: string | null;
     streaming?: boolean;
     activityInfo?: ReactNode;
+    orderLookup?: ReactNode;
     /**
      * v4.5/W7 Tier 1 #2 — assistant-only. Wired by the parent
      * (ChatView) for the LAST assistant turn to `chat.regenerate()`.
@@ -104,6 +105,7 @@ export function MessageBubble({
     projectKey,
     streaming = false,
     activityInfo,
+    orderLookup,
     onRegenerate,
     onBranch,
     onEditSubmit,
@@ -252,6 +254,7 @@ export function MessageBubble({
                         {streaming && <span className="caret" />}
                     </div>
                 )}
+                {orderLookup}
                 {!streaming && !isRefusal && agentArtifact && typeof messageId === 'number' && (
                     <AgentTableArtifact
                         artifact={agentArtifact}

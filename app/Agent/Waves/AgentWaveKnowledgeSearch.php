@@ -30,7 +30,8 @@ final class AgentWaveKnowledgeSearch
     public function search(string $query, AgentRun $run, AgentExecutionContext $context, RetrievalFilters $filters): AgentToolActionResult
     {
         $understanding = QuestionUnderstanding::fromArray((array) data_get($run->result_json, 'question_understanding', []));
-        $identifiers = $this->identifiersForQuery($query, $understanding);
+        $identifiers = data_get($run->result_json, \App\Agent\AgentProgressiveOrders::STATE.'.ids')
+            ?? $this->identifiersForQuery($query, $understanding);
         $stats = [];
         $exact = collect();
         $semantic = collect();

@@ -30,6 +30,10 @@ return [
         'minimum_dispatch_seconds' => max(1, (int) env('AGENT_WAVE_MINIMUM_DISPATCH_SECONDS', 5)),
     ],
     'progressive' => ['enabled' => (bool) env('AGENT_PROGRESSIVE_ANSWERS_ENABLED', true)],
+    'progressive_orders' => [
+        'enabled' => (bool) env('AGENT_PROGRESSIVE_ORDERS', false),
+        'contract' => json_decode((string) env('AGENT_PROGRESSIVE_ORDERS_CONTRACT', ''), true),
+    ],
     'session_evidence' => [
         'previous_turns' => 12,
         'previous_bytes' => max(0, (int) env('AGENT_SESSION_EVIDENCE_BYTES', 262144)),

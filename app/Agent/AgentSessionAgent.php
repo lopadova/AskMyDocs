@@ -49,6 +49,10 @@ final readonly class AgentSessionAgent
     public function compose(AgentRun $run, AgentExecutionContext $context, AgentLoopOutcome $sources, ?string $turnContext,
         bool $collected = false): AgentSessionAnswer
     {
+        if (isset($run->result_json[AgentProgressiveOrders::STATE])) {
+            return app(AgentProgressiveOrders::class)->answer($run, $sources);
+        }
+
         $fallback = AgentTwoCallSearch::fallbackSeconds($run);
         $required = (float) config('agent.finalization.provider_reserve_seconds', 10) + 2;
         if ($fallback !== null && $fallback < $required) {

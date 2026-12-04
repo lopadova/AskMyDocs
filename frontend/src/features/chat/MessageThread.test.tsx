@@ -247,6 +247,61 @@ describe('MessageThread agent activity', () => {
         expect(screen.getByTestId('agent-activity-bar')).toHaveAttribute('data-state', 'active');
     });
 
+    it('updates one order card, keeps it in the final reply and respects fresh history', () => {
+        const user = message(101, 'user', 'Stato ordini A-101, B-102 e C-103?', { agent_run_id: 'run-1' });
+        const onOpenSource = vi.fn();
+        const orders = [
+            { id: 'A-101', outcome: 'verified', current: { status: 'Shipped', source: 'ERP', observed_at: null, execution_id: 1 }, emails: [] },
+            { id: 'B-102', outcome: 'unverified', current: null, emails: [] },
+            { id: 'C-103', outcome: 'unverified', current: null, emails: [] },
+        ];
+        const first: AgentRunEvent = { ...completedEvent, type: 'research.orders', sequence: 10,
+            data: { order_lookup: { verified: 1, knowledge: 'pending', orders } } };
+        const citation = { document_id: 10, title: 'Aggiornamento ordini', source_path: null };
+        const finalOrders = [
+            { ...orders[0], different_statuses: true,
+                emails: [{ date: '2026-10-12T10:00:00+00:00', quote: 'Order A-101: Pending', citation }] },
+            { ...orders[1], outcome: 'verified', current: { ...orders[0].current, status: 'Pending' } },
+            { ...orders[2], outcome: 'failed' },
+        ];
+        const updated: AgentRunEvent = { ...first, sequence: 11,
+            data: { order_lookup: { verified: 2, knowledge: 'searched', orders: finalOrders } } };
+        const done: AgentRunEvent = { ...updated, type: 'run.partial', sequence: 12 };
+        const assistant = (event: AgentRunEvent) => message(102, 'assistant', 'Ricerca ordini terminata.', {
+            agent_run_id: 'run-1', agent_activity: [event],
+        });
+        const client = new QueryClient();
+        const view = (events: AgentRunEvent[], history?: AgentRunEvent) => <QueryClientProvider client={client}>
+            <MessageThread conversationId={4} messages={history ? [user, assistant(history)] : [user]}
+                sdkStatus={history ? 'ready' : 'streaming'} activeAgentRunId={history ? null : 'run-1'}
+                agentEvents={events} onOpenSource={onOpenSource} />
+        </QueryClientProvider>;
+        const { rerender } = render(view([first]));
+        const card = within(screen.getByTestId('agent-order-lookup'));
+        expect(card.getByRole('status')).toHaveTextContent('1 di 3 verificati · ricerca in corso');
+        expect(card.getByRole('heading', { name: 'A-101' })).toBeVisible();
+        expect(card.queryByRole('heading', { name: 'B-102' })).toBeNull();
+
+        rerender(view([first, updated]));
+        expect(card.getAllByRole('heading', { name: 'A-101' })).toHaveLength(1);
+        expect(card.getByText('Shipped')).toBeVisible();
+        expect(card.getByText('Order A-101: Pending')).toBeVisible();
+        const source = card.getByRole('button', { name: 'Aggiornamento ordini' });
+        source.focus();
+        expect(source).toHaveFocus();
+        fireEvent.click(source);
+        expect(onOpenSource).toHaveBeenCalledWith(citation);
+
+        rerender(view([first, updated, done], done));
+        expect(screen.getAllByTestId('agent-order-lookup')).toHaveLength(1);
+        const reply = within(screen.getByTestId('chat-message-102'));
+        expect(reply.getByText('Ricerca ordini terminata.')).toBeVisible();
+        expect(reply.getByText('Consultazione API fallita')).toBeVisible();
+        expect(reply.getByText('2 di 3 verificati')).toBeVisible();
+        rerender(view([first, updated, done], { ...done, data: { order_lookup: null } }));
+        expect(screen.queryByTestId('agent-order-lookup')).toBeNull();
+    });
+
     it('presents failures through the shared destructive alert structure', () => {
         const user = message(30, 'user', 'Mostrami gli ultimi ordini.');
 

@@ -19,13 +19,18 @@ class AgentWaveExecutor
         return max(1, min((int) config('agent.waves.concurrency', 10), (int) config('agent.waves.process_concurrency', 2)));
     }
 
-    public function run(array $tasks, bool $forceProcess = false, ?\Closure $diagnostics = null, ?float $timeoutSeconds = null): array
+    public function run(array $tasks, bool $forceProcess = false, ?\Closure $diagnostics = null, ?float $timeoutSeconds = null,
+        ?\Closure $onResult = null): array
     {
         $observe = $diagnostics ?? static fn (string $phase, callable $operation, array $metadata = []) => $operation();
         $configuredTimeout = max(0.0, (float) config('agent.waves.timeout_seconds', 45));
         $duration = max(0.0, min($configuredTimeout, $timeoutSeconds ?? $configuredTimeout));
         $deadline = hrtime(true) + (int) ($duration * 1_000_000_000);
         $results = [];
+        $report = static function (int|string $key, mixed $result) use (&$results, $onResult): void {
+            $results[$key] = $result;
+            $onResult?->__invoke($key, $result);
+        };
         $directory = null;
         $processes = [];
         try {
@@ -33,15 +38,16 @@ class AgentWaveExecutor
                 if (app()->runningUnitTests() && ! $forceProcess) {
                     foreach ($batch as $key => $task) {
                         if (hrtime(true) >= $deadline) {
-                            $results[$key] = new ResearchFailure('research_wave_timeout');
+                            $report($key, new ResearchFailure('research_wave_timeout'));
                             continue;
                         }
                         try {
-                            $results[$key] = $observe('research.inline_task', $task,
+                            $result = $observe('research.inline_task', $task,
                                 ['research_flow_id' => $key, 'driver' => 'inline_test', 'error_handled' => true]);
                         } catch (\Throwable) {
-                            $results[$key] = new ResearchFailure('research_branch_failed');
+                            $result = new ResearchFailure('research_branch_failed');
                         }
+                        $report($key, $result);
                     }
                     continue;
                 }
@@ -51,14 +57,14 @@ class AgentWaveExecutor
                     $directory = sys_get_temp_dir().'/agent-wave-'.bin2hex(random_bytes(16));
                     if (! @mkdir($directory, 0700)) {
                         $directory = null;
-                        foreach ($batch as $key => $_task) $results[$key] = new ResearchFailure('research_transport_unavailable');
+                        foreach ($batch as $key => $_task) $report($key, new ResearchFailure('research_transport_unavailable'));
                         continue;
                     }
                 }
                 foreach ($batch as $key => $task) {
                     $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
                     if ($remaining <= 0) {
-                        $results[$key] = new ResearchFailure('research_wave_timeout');
+                        $report($key, new ResearchFailure('research_wave_timeout'));
                         continue;
                     }
                     try {
@@ -76,7 +82,7 @@ class AgentWaveExecutor
                                 'timeout_seconds' => $remaining]);
                         $paths[$key] = $resultPath;
                     } catch (\Throwable) {
-                        $results[$key] = new ResearchFailure('research_process_unavailable');
+                        $report($key, new ResearchFailure('research_process_unavailable'));
                     }
                 }
                 // Observe every process while waiting so a slow first sibling cannot hide
@@ -85,31 +91,33 @@ class AgentWaveExecutor
                     foreach ($processes as $key => $process) {
                         try {
                             if ($process->running()) continue;
-                            $results[$key] = $observe('research.process_wait', static function () use ($process, $paths, $key) {
+                            $result = $observe('research.process_wait', static function () use ($process, $paths, $key) {
                                 $result = $process->wait();
                                 return $result->successful() ? AgentWaveResultTransport::read($paths[$key]) : new ResearchFailure('research_transport_process_failed');
                             }, ['research_flow_id' => $key, 'driver' => 'process', 'wait_reason' => 'process_result', 'error_handled' => true]);
                         } catch (\Throwable $exception) {
                             $process->stop(0);
-                            $results[$key] = new ResearchFailure('research_process_error:'.$exception::class);
+                            $result = new ResearchFailure('research_process_error:'.$exception::class);
                         }
                         unset($processes[$key]);
+                        $report($key, $result);
                     }
                     if ($processes === []) break;
                     if (hrtime(true) >= $deadline) {
                         foreach ($processes as $key => $process) {
                             // Check once more: completed siblings remain valid at the boundary.
+                            $result = new ResearchFailure('research_wave_timeout');
                             try {
                                 if (! $process->running()) {
-                                    $result = $process->wait();
-                                    $results[$key] = $result->successful() ? AgentWaveResultTransport::read($paths[$key]) : new ResearchFailure('research_transport_process_failed');
-                                    continue;
+                                    $exit = $process->wait();
+                                    $result = $exit->successful() ? AgentWaveResultTransport::read($paths[$key]) : new ResearchFailure('research_transport_process_failed');
+                                } else {
+                                    $process->stop(0);
                                 }
-                                $process->stop(0);
                             } catch (\Throwable) {
                                 $process->stop(0);
                             }
-                            $results[$key] = new ResearchFailure('research_wave_timeout');
+                            $report($key, $result);
                         }
                         break;
                     }

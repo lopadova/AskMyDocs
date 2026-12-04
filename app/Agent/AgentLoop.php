@@ -83,6 +83,12 @@ final readonly class AgentLoop
         $tools = $this->registry->forResearch($run, $context);
         $capabilitySnapshot = $this->capabilities->build($tools);
 
+        if ((isset($run->result_json[AgentProgressiveOrders::STATE])
+            || (config('agent.progressive_orders.enabled') && data_get($run->input_json, 'web_text_turn')))
+            && $this->diagnostics->measure($run, 'orders.route', fn () => app(AgentProgressiveOrders::class)->start($run, $tools))) {
+            return new AgentLoopOutcome('request_research', $evidence, $completed);
+        }
+
         if (config('reasoning.enabled')) {
             $evidence = $this->authorizedEvidence($run, $context, $evidence);
             // Old action payloads are a second route into the planner. Keep only freshly
