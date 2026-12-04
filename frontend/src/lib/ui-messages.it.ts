@@ -4,6 +4,8 @@ import { SETTINGS_MESSAGES_IT } from '../features/admin/app-settings/settings-me
 import { MCP_TOKENS_MESSAGES_IT } from '../features/admin/mcp-tokens/mcp-tokens-messages.it';
 import { AI_USAGE_MESSAGES_IT } from '../features/admin/ai-usage/ai-usage.messages.it';
 
+import { RUNTIME_SETTINGS_MESSAGES_IT } from '../features/system-admin/runtime-settings/runtime-settings-messages.it';
+
 export const IT_MESSAGES: Record<string, string> = {
     "Entity types": "Tipi di entità",
     "Type key": "Chiave del tipo",
@@ -377,4 +379,5 @@ export const IT_MESSAGES: Record<string, string> = {
     'Could not update data agent access.': 'Impossibile aggiornare l’accesso all’agente dati.',
     'Allow this widget to query the configured API connectors.': 'Permetti a questo widget di interrogare i connettori API configurati.',
     'Data agent access for {label}': 'Accesso all’agente dati per {label}',
+    ...RUNTIME_SETTINGS_MESSAGES_IT,
 };

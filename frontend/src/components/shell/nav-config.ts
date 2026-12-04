@@ -24,6 +24,7 @@ export type SidebarSection =
     | 'teams'
     | 'tenant-control'
     | 'super-admins'
+    | 'runtime-settings'
     | 'appearance'
     | 'users'
     | 'roles'
@@ -120,6 +121,14 @@ export const NAV_GROUPS: NavGroup[] = [
                 label: 'Super Admins',
                 icon: 'Shield',
                 route: '/app/system/super-admins',
+                feature: 'system_admin',
+                scope: 'system',
+            },
+            {
+                id: 'runtime-settings',
+                label: 'Platform runtime settings',
+                icon: 'Sliders',
+                route: '/app/system/runtime-settings',
                 feature: 'system_admin',
                 scope: 'system',
             },
