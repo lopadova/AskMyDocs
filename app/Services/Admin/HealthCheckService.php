@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -222,7 +223,7 @@ class HealthCheckService
      */
     private function providerConfigured(string $defaultKey, string $providersKey): string
     {
-        $provider = config($defaultKey);
+        $provider = app(GlobalSettingsResolver::class)->value($defaultKey);
         if ($provider === null || $provider === '') {
             return 'degraded';
         }

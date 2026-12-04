@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb\Ocr\Drivers;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Ai\Providers\Internal\SdkAnonymousAgent;
 use App\Services\Kb\Ocr\Drivers\Concerns\RasterisesPdf;
@@ -68,7 +69,7 @@ TXT;
         // credential, and a deployment that selected vision-llm without one
         // must learn it here (estimate, status, re-run pre-flight — R14), not
         // from a worker that fails page 1.
-        $key = config("ai.providers.{$providerName}.key");
+        $key = app(GlobalSettingsResolver::class)->value("ai.providers.{$providerName}.key");
         if (! is_string($key) || trim($key) === '') {
             return sprintf('vision-llm OCR: provider "%s" has no API key configured.', $providerName);
         }
@@ -127,11 +128,11 @@ TXT;
         try {
             $providerName = $this->ai->provider($configured)->name();
         } catch (\Throwable) {
-            $providerName = (string) ($configured ?? config('ai.default', ''));
+            $providerName = (string) ($configured ?? app(GlobalSettingsResolver::class)->value('ai.default', ''));
         }
         $model = config('kb.ocr.vision_llm.model');
         if (! is_string($model) || $model === '') {
-            $model = (string) (config("ai.providers.{$providerName}.models.text.default") ?? '');
+            $model = (string) (app(GlobalSettingsResolver::class)->value("ai.providers.{$providerName}.models.text.default") ?? '');
         }
 
         return [$providerName, $model];

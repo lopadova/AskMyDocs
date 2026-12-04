@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\EmailTriage;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Decisions\Decisions;
 use App\Models\EmailTriageProfile;
 use Illuminate\Support\Facades\Cache;
@@ -30,7 +31,7 @@ final class TriageProfiles
     public function readiness(): array
     {
         return [
-            'credentials' => trim((string) config('ai.providers.openrouter.key')) !== '',
+            'credentials' => trim((string) app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key')) !== '',
             'worker' => Cache::get('email-triage:worker-heartbeat') !== null,
             'asynchronous_queue' => $this->asynchronousQueues(),
         ];
@@ -139,7 +140,7 @@ final class TriageProfiles
 
     private function verifyCredentials(): void
     {
-        $cacheKey = 'email-triage:credentials:'.hash('sha256', (string) config('ai.providers.openrouter.key')."\0".(string) config('decisions.models.jev.model'));
+        $cacheKey = 'email-triage:credentials:'.hash('sha256', (string) app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key')."\0".(string) config('decisions.models.jev.model'));
         if (Cache::get($cacheKey) === true) {
             return;
         }

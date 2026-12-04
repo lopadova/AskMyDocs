@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Benchmark;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Services\Kb\Benchmark\BenchmarkRunner;
 use App\Services\Kb\Benchmark\StubEmbeddingCache;
 use App\Services\Kb\EmbeddingCacheService;
@@ -53,10 +54,10 @@ final class RunBenchmarkCommand extends Command
         // provider has no key, otherwise every faithfulness score silently
         // ends up null and the operator can't tell why.
         if ($this->option('with-answers')) {
-            $provider = (string) config('ai.default');
+            $provider = (string) app(GlobalSettingsResolver::class)->value('ai.default');
             // Every real provider uses the SDK config shape (`key`) since
             // v8.16/W2 (ADR 0015); the legacy `api_key` key no longer exists.
-            $hasKey = (bool) config("ai.providers.{$provider}.key");
+            $hasKey = (bool) app(GlobalSettingsResolver::class)->value("ai.providers.{$provider}.key");
             if (! $hasKey) {
                 $this->warn("--with-answers makes LIVE chat + embeddings calls, but no API key is configured for the chat provider [{$provider}] — answer-faithfulness will be skipped (null).");
             }

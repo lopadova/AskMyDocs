@@ -1,5 +1,9 @@
 <?php
 
+use App\Support\AppSettings\RuntimeConfigOrigin;
+
+$runtimeOrigins = [];
+
 return [
 
     /*
@@ -19,7 +23,7 @@ return [
     |
     */
 
-    'default' => env('AI_PROVIDER', 'openai'),
+    'default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'default', 'AI_PROVIDER', 'openai'),
     'chat_model' => null,
     'chat_routing' => 'default',
     'economy_max_price' => ['prompt' => 0.12, 'completion' => 0.60], // USD per million tokens, enforced by OpenRouter.
@@ -121,13 +125,13 @@ return [
         'openai' => [
             'driver' => 'openai',
             'name' => 'openai',
-            'key' => env('OPENAI_API_KEY'),
+            'key' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openai.key', 'OPENAI_API_KEY'),
             'url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
             'timeout' => is_numeric($v = env('OPENAI_TIMEOUT')) ? (int) $v : 120,
             'temperature' => is_numeric($v = env('OPENAI_TEMPERATURE')) ? (float) $v : 0.2,
             'max_tokens' => is_numeric($v = env('OPENAI_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
-                'text' => ['default' => env('OPENAI_CHAT_MODEL', 'gpt-4o')],
+                'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openai.models.text.default', 'OPENAI_CHAT_MODEL', 'gpt-4o')],
                 'embeddings' => ['default' => env('OPENAI_EMBEDDINGS_MODEL', 'text-embedding-3-small')],
             ],
         ],
@@ -139,14 +143,14 @@ return [
         'anthropic' => [
             'driver' => 'anthropic',
             'name' => 'anthropic',
-            'key' => env('ANTHROPIC_API_KEY'),
+            'key' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.anthropic.key', 'ANTHROPIC_API_KEY'),
             'url' => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com/v1'),
             'api_version' => env('ANTHROPIC_API_VERSION', '2023-06-01'),
             'timeout' => is_numeric($v = env('ANTHROPIC_TIMEOUT')) ? (int) $v : 120,
             'temperature' => is_numeric($v = env('ANTHROPIC_TEMPERATURE')) ? (float) $v : 0.2,
             'max_tokens' => is_numeric($v = env('ANTHROPIC_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
-                'text' => ['default' => env('ANTHROPIC_CHAT_MODEL', 'claude-sonnet-4-20250514')],
+                'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.anthropic.models.text.default', 'ANTHROPIC_CHAT_MODEL', 'claude-sonnet-4-20250514')],
             ],
         ],
 
@@ -157,13 +161,13 @@ return [
         'gemini' => [
             'driver' => 'gemini',
             'name' => 'gemini',
-            'key' => env('GEMINI_API_KEY'),
+            'key' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.gemini.key', 'GEMINI_API_KEY'),
             'url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta/'),
             'timeout' => is_numeric($v = env('GEMINI_TIMEOUT')) ? (int) $v : 120,
             'temperature' => is_numeric($v = env('GEMINI_TEMPERATURE')) ? (float) $v : 0.2,
             'max_tokens' => is_numeric($v = env('GEMINI_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
-                'text' => ['default' => env('GEMINI_CHAT_MODEL', 'gemini-2.0-flash')],
+                'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.gemini.models.text.default', 'GEMINI_CHAT_MODEL', 'gemini-2.0-flash')],
                 'embeddings' => ['default' => env('GEMINI_EMBEDDINGS_MODEL', 'text-embedding-004')],
             ],
         ],
@@ -179,15 +183,15 @@ return [
         'openrouter' => [
             'driver' => 'openrouter',
             'name' => 'openrouter',
-            'key' => env('OPENROUTER_API_KEY'),
+            'key' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openrouter.key', 'OPENROUTER_API_KEY'),
             'url' => env('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
             'http_referer' => env('OPENROUTER_SITE_URL'),
-            'x_title' => env('OPENROUTER_APP_NAME', 'AskMyDocs'),
+            'x_title' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openrouter.x_title', 'OPENROUTER_APP_NAME', 'AskMyDocs'),
             'timeout' => is_numeric($v = env('OPENROUTER_TIMEOUT')) ? (int) $v : 120,
             'temperature' => is_numeric($v = env('OPENROUTER_TEMPERATURE')) ? (float) $v : 0.2,
             'max_tokens' => is_numeric($v = env('OPENROUTER_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
-                'text' => ['default' => env('OPENROUTER_CHAT_MODEL', 'openai/gpt-4o-mini')],
+                'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openrouter.models.text.default', 'OPENROUTER_CHAT_MODEL', 'openai/gpt-4o-mini')],
                 'embeddings' => ['default' => env('OPENROUTER_EMBEDDINGS_MODEL', 'openai/text-embedding-3-small')],
             ],
         ],
@@ -199,7 +203,7 @@ return [
         'regolo' => [
             'driver' => 'regolo',
             'name' => 'regolo',
-            'key' => env('REGOLO_API_KEY'),
+            'key' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.regolo.key', 'REGOLO_API_KEY'),
             'url' => env('REGOLO_BASE_URL', 'https://api.regolo.ai/v1'),
             'timeout' => is_numeric($v = env('REGOLO_TIMEOUT')) ? (int) $v : 120,
             // Provider-level defaults for every chat call. Per-call
@@ -223,7 +227,7 @@ return [
             'temperature' => is_numeric($v = env('REGOLO_TEMPERATURE')) ? (float) $v : 0.2,
             'models' => [
                 'text' => [
-                    'default' => env('REGOLO_CHAT_MODEL', 'Llama-3.3-70B-Instruct'),
+                    'default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.regolo.models.text.default', 'REGOLO_CHAT_MODEL', 'Llama-3.3-70B-Instruct'),
                     'cheapest' => env('REGOLO_CHAT_MODEL_CHEAPEST', 'Llama-3.1-8B-Instruct'),
                     'smartest' => env('REGOLO_CHAT_MODEL_SMARTEST', 'Llama-3.3-70B-Instruct'),
                 ],
@@ -265,4 +269,5 @@ return [
 
     ],
 
+    'runtime_origins' => $runtimeOrigins,
 ];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Services\Kb\Canonical\WikilinkExtractor;
 use App\Services\Kb\Chunking\Support\TextBudgetSplitter;
 use App\Services\Kb\Contracts\ChunkerInterface;
@@ -506,6 +507,6 @@ class MarkdownChunker implements ChunkerInterface
         } catch (\Throwable) {
             return 0;
         }
-        return max(0, (int) config('kb.chunking.overlap_tokens', 0));
+        return max(0, (int) app(GlobalSettingsResolver::class)->value('kb.chunking.overlap_tokens', 0));
     }
 }

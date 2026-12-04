@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb\Benchmark;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Services\Kb\Chat\ChatRetrievalService;
 use App\Services\Kb\DocumentIngestor;
@@ -166,7 +167,7 @@ final class BenchmarkRunner
             query: (string) $q['query'],
             projectKey: $projectKey,
             limit: $k,
-            minSimilarity: (float) config('kb.default_min_similarity', 0.30),
+            minSimilarity: (float) app(GlobalSettingsResolver::class)->value('kb.default_min_similarity', 0.30),
         );
 
         $rankedDocKeys = $this->rankedDocKeys($result->primary);

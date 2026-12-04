@@ -1,5 +1,9 @@
 <?php
 
+use App\Support\AppSettings\RuntimeConfigOrigin;
+
+$runtimeOrigins = [];
+
 $kbFilesystemDisk = env('KB_FILESYSTEM_DISK');
 
 // Laravel Cloud registers its bucket under the disk name exposed by
@@ -12,8 +16,8 @@ $kbFilesystemDisk ??= env('LARAVEL_CLOUD_DISK_CONFIG') !== null
 return [
     'freshdesk_case_studies' => ['enabled' => env('CONNECTOR_FRESHDESK_CASE_STUDIES_ENABLED', true)],
     'embeddings_dimensions' => env('KB_EMBEDDINGS_DIMENSIONS', 1536),
-    'default_min_similarity' => env('KB_MIN_SIMILARITY', 0.30),
-    'default_limit' => env('KB_DEFAULT_LIMIT', 8),
+    'default_min_similarity' => RuntimeConfigOrigin::capture($runtimeOrigins, 'default_min_similarity', 'KB_MIN_SIMILARITY', 0.30),
+    'default_limit' => RuntimeConfigOrigin::capture($runtimeOrigins, 'default_limit', 'KB_DEFAULT_LIMIT', 8),
 
     /*
     |--------------------------------------------------------------------------
@@ -32,7 +36,7 @@ return [
     |
     */
     'prompt' => [
-        'timezone' => env('KB_PROMPT_TIMEZONE', 'Europe/Rome'),
+        'timezone' => RuntimeConfigOrigin::capture($runtimeOrigins, 'prompt.timezone', 'KB_PROMPT_TIMEZONE', 'Europe/Rome'),
     ],
 
     /*
@@ -74,13 +78,13 @@ return [
     */
 
     'embedding_cache' => [
-        'enabled' => env('KB_EMBEDDING_CACHE_ENABLED', true),
+        'enabled' => (bool) RuntimeConfigOrigin::capture($runtimeOrigins, 'embedding_cache.enabled', 'KB_EMBEDDING_CACHE_ENABLED', true),
 
         /*
         | Retention for the scheduled prune job (kb:prune-embedding-cache).
         | Entries whose `last_used_at` is older than this are deleted.
         */
-        'retention_days' => (int) env('KB_EMBEDDING_CACHE_RETENTION_DAYS', 30),
+        'retention_days' => (int) RuntimeConfigOrigin::capture($runtimeOrigins, 'embedding_cache.retention_days', 'KB_EMBEDDING_CACHE_RETENTION_DAYS', 30),
 
         /*
         | v4.2/sub-PR 3d — kb.prune-embedding-cache Flow inserts a
@@ -901,7 +905,7 @@ return [
     */
 
     'reranking' => [
-        'enabled' => env('KB_RERANKING_ENABLED', true),
+        'enabled' => (bool) RuntimeConfigOrigin::capture($runtimeOrigins, 'reranking.enabled', 'KB_RERANKING_ENABLED', true),
         'candidate_multiplier' => env('KB_RERANK_CANDIDATE_MULTIPLIER', 3),
 
         // Base 4 signals — these (plus the implicit canonical_base
@@ -1048,7 +1052,7 @@ return [
         'target_tokens' => env('KB_CHUNK_TARGET_TOKENS', 512),
         'hard_cap_tokens' => env('KB_CHUNK_HARD_CAP_TOKENS', 1024),
         // Tail-overlap budget for MarkdownChunker; 0 = off. Re-ingest required when changed.
-        'overlap_tokens' => env('KB_CHUNK_OVERLAP_TOKENS', 64),
+        'overlap_tokens' => RuntimeConfigOrigin::capture($runtimeOrigins, 'chunking.overlap_tokens', 'KB_CHUNK_OVERLAP_TOKENS', 64),
     ],
 
     /*
@@ -1656,4 +1660,5 @@ return [
         'long_source_neighbor_radius' => (int) env('KB_INVESTIGATION_LONG_SOURCE_NEIGHBOR_RADIUS', 1),
         'long_source_max_chars' => (int) env('KB_INVESTIGATION_LONG_SOURCE_MAX_CHARS', 9000),
     ],
+    'runtime_origins' => $runtimeOrigins,
 ];

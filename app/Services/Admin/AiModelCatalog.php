@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Admin;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Padosoft\LaravelAiFinOps\Models\PricingOverride;
@@ -21,7 +22,7 @@ class AiModelCatalog
         if (! in_array($provider, self::PROVIDERS, true)) {
             throw new \InvalidArgumentException('Unknown model provider.');
         }
-        $config = config('ai.providers.'.$provider, []);
+        $config = app(GlobalSettingsResolver::class)->providerConfig($provider, config('ai.providers.'.$provider, []));
         $base = rtrim((string) ($config['url'] ?? ''), '/');
         $credential = (string) ($config['key'] ?? '');
         $key = 'settings:model-catalog:v1:'.hash_hmac('sha256', $tenant.'|'.$provider.'|'.$base.'|'.$credential, (string) config('app.key'));

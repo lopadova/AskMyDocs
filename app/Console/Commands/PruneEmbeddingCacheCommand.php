@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Flow\Definitions\PruneEmbeddingCacheFlow;
 use App\Support\TenantContext;
 use Carbon\CarbonImmutable;
@@ -41,7 +42,7 @@ class PruneEmbeddingCacheCommand extends Command
 
     public function handle(TenantContext $context): int
     {
-        $days = (int) ($this->option('days') ?? config('kb.embedding_cache.retention_days', 30));
+        $days = (int) ($this->option('days') ?? app(GlobalSettingsResolver::class)->value('kb.embedding_cache.retention_days', 30));
 
         if ($days <= 0) {
             $this->warn('Retention is 0 or negative — skipping prune.');

@@ -23,6 +23,7 @@ import { ProjectsList } from '../features/admin/projects/ProjectsList';
 import { TeamsList } from '../features/admin/teams/TeamsList';
 import { TenantControlView } from '../features/system-admin/tenants/TenantControlView';
 import { SuperAdminsView } from '../features/system-admin/super-admins/SuperAdminsView';
+import { RuntimeSettingsView } from '../features/system-admin/runtime-settings/RuntimeSettingsView';
 import { NoTenantAssignedView } from '../features/tenant/NoTenantAssignedView';
 import { CompanyOnboardingView } from '../features/tenant/CompanyOnboardingView';
 import { TenantWelcomeView } from '../features/tenant/TenantWelcomeView';
@@ -679,6 +680,24 @@ const systemAdminSuperAdminsRoute = createRoute({
     getParentRoute: () => appRoute,
     path: 'system/super-admins',
     component: SystemAdminSuperAdminsRoute,
+});
+
+function SystemRuntimeSettingsRoute() {
+    return (
+        <AppShell tenantScoped={false}>
+            <RequirePermission permission="platform.admin">
+                <AdminShell section="runtime-settings">
+                    <RuntimeSettingsView />
+                </AdminShell>
+            </RequirePermission>
+        </AppShell>
+    );
+}
+
+const systemRuntimeSettingsRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: 'system/runtime-settings',
+    component: SystemRuntimeSettingsRoute,
 });
 
 function SystemAppearanceRoute() {
@@ -1668,6 +1687,7 @@ const routeTree = rootRoute.addChildren([
         appIndexRoute,
         systemAdminTenantControlRoute,
         systemAdminSuperAdminsRoute,
+        systemRuntimeSettingsRoute,
         systemAppearanceRoute,
         companyOnboardingRoute,
         tenantWelcomeRoute,

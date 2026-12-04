@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb\Chat;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Services\Kb\KbSearchService;
 use App\Services\Kb\Retrieval\RetrievalFilters;
 use App\Services\Kb\Retrieval\RetrievalGrounding;
@@ -38,8 +39,8 @@ class ChatRetrievalService
         $result = $this->search->searchWithContext(
             query: $query,
             projectKey: $projectKey,
-            limit: (int) config('kb.default_limit', 8),
-            minSimilarity: (float) config('kb.default_min_similarity', 0.30),
+            limit: (int) app(GlobalSettingsResolver::class)->value('kb.default_limit', 8),
+            minSimilarity: (float) app(GlobalSettingsResolver::class)->value('kb.default_min_similarity', 0.30),
             filters: $filters,
             includeAuxiliaryContext: $includeAuxiliaryContext,
             diagnostics: $diagnostics,

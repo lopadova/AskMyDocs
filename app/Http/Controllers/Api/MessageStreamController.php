@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Ai\StreamChunk;
 use App\Ai\AiResponse;
@@ -622,7 +623,7 @@ class MessageStreamController extends Controller
                 $finishReason = $aiResponse->finishReason ?? 'stop';
             }
             if ($aiResponse === null) {
-                $providerName = config('ai.default', 'openai');
+                $providerName = app(GlobalSettingsResolver::class)->value('ai.default', 'openai');
                 $providerInstance = $ai->provider();
                 $modelName = $this->resolveStreamingModel($providerInstance);
             } else {
@@ -931,7 +932,7 @@ class MessageStreamController extends Controller
         // chat-completion model variants and `models.embeddings` hosts the
         // embeddings model. Reading the wrong key silently fell back to "unknown"
         // in chat-log rows for every streaming turn.
-        $nested = config("ai.providers.{$providerName}.models.text.default");
+        $nested = app(GlobalSettingsResolver::class)->value("ai.providers.{$providerName}.models.text.default");
         if (is_string($nested) && $nested !== '') {
             return $nested;
         }

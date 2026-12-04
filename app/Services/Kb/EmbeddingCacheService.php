@@ -2,6 +2,7 @@
 
 namespace App\Services\Kb;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Ai\EmbeddingsResponse;
 use App\Models\EmbeddingCache;
@@ -54,7 +55,7 @@ class EmbeddingCacheService
         // output), so cache hit-rate is preserved across re-ingestion.
         $texts = $this->maskPiiIfEnabled($texts);
 
-        if (! config('kb.embedding_cache.enabled', true)) {
+        if (! app(GlobalSettingsResolver::class)->value('kb.embedding_cache.enabled', true)) {
             return $this->ai->generateEmbeddings($texts);
         }
 
