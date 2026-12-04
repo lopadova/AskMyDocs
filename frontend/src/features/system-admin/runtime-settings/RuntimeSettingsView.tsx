@@ -14,7 +14,7 @@ export function RuntimeSettingsView() {
     const query = useQuery({ queryKey: ['platform-runtime-settings'], queryFn: listRuntimeSettings, retry: false });
     const data = query.data;
 
-    return <main className="runtime-settings">
+    return <div className="runtime-settings">
         <header className="runtime-heading">
             <h1>{t('Platform runtime settings')}</h1>
             <p>{t('Manage shared defaults for AI providers and the Knowledge Base.')}</p>
@@ -43,7 +43,7 @@ export function RuntimeSettingsView() {
                 </div>
             </section>)}
         </>}
-    </main>;
+    </div>;
 }
 
 function RuntimeField({ settingKey, field, disabled, refresh }: {
@@ -127,7 +127,7 @@ function RuntimeField({ settingKey, field, disabled, refresh }: {
         </div>}
         {confirm && <fieldset className="runtime-confirm">
             <legend>{t(confirm.action === 'import' ? 'Replace the database override?' : 'Remove the database override?')}</legend>
-            <Button size="sm" variant="primary" disabled={busy !== null}
+            <Button size="sm" variant="primary" autoFocus disabled={busy !== null}
                 onClick={() => void apply(confirm.action, confirm.revision)}>{t('Confirm')}</Button>
             <Button size="sm" variant="quiet" disabled={busy !== null} onClick={() => setConfirm(null)}>{t('Cancel')}</Button>
         </fieldset>}

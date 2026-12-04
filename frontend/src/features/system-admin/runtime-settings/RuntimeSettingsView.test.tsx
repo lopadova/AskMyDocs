@@ -36,7 +36,9 @@ it('shows only credential provenance and requires explicit confirmation to impor
     fireEvent.click(card.getByRole('button', { name: 'Import into database' }));
     expect(changeRuntimeSetting).not.toHaveBeenCalled();
     const confirmation = card.getByRole('group', { name: 'Replace the database override?' });
-    fireEvent.click(within(confirmation).getByRole('button', { name: 'Confirm' }));
+    const confirmButton = within(confirmation).getByRole('button', { name: 'Confirm' });
+    expect(confirmButton).toHaveFocus();
+    fireEvent.click(confirmButton);
     await waitFor(() => expect(changeRuntimeSetting).toHaveBeenCalledWith(
         'ai.providers.openai.key', 'import', 'mock-revision', undefined,
     ));
