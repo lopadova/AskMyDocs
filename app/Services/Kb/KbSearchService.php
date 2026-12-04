@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeDocument;
 use App\Services\Kb\Retrieval\GraphExpander;
@@ -266,7 +267,7 @@ class KbSearchService
      */
     private function resolveFusionMethod(): string
     {
-        $rerank = (bool) config('kb.reranking.enabled', true);
+        $rerank = (bool) app(GlobalSettingsResolver::class)->value('kb.reranking.enabled', true);
         $fts = (bool) config('kb.hybrid_search.enabled', false);
 
         return match (true) {
@@ -287,7 +288,7 @@ class KbSearchService
      */
     private function approxCandidatesPreThreshold(int $limit): int
     {
-        $rerank = (bool) config('kb.reranking.enabled', true);
+        $rerank = (bool) app(GlobalSettingsResolver::class)->value('kb.reranking.enabled', true);
 
         return $rerank
             ? $limit * (int) config('kb.reranking.candidate_multiplier', 3)
@@ -457,7 +458,7 @@ class KbSearchService
         $tenantId = app(TenantContext::class)->current();
 
         // Over-retrieve for reranking
-        $rerankEnabled = config('kb.reranking.enabled', true);
+        $rerankEnabled = app(GlobalSettingsResolver::class)->value('kb.reranking.enabled', true);
         $candidateCount = $rerankEnabled
             ? $limit * (int) config('kb.reranking.candidate_multiplier', 3)
             : $limit;

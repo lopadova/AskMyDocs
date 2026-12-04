@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Admin;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Models\AppSetting;
 use App\Support\AppSettings\AppSettingRegistry;
 use Illuminate\Validation\ValidationException;
@@ -17,10 +18,10 @@ use Illuminate\Validation\ValidationException;
  * {@see AppSettingRegistry} are recognised; deploy-only keys are read-only.
  *
  * Tenant-scoped (R30) on every query. A small per-instance memo avoids
- * re-querying the same key within a request (the resolver is a singleton, so
+ * re-querying the same key within a request (the resolver is scoped, so
  * the AI hot path pays at most one query per key per request).
  */
-// Intentionally not final — bound as a singleton and overridden with a test
+// Intentionally not final — scoped and overridden with a test
 // double in AiManager OFF-path coverage (mirrors the non-final AiManager).
 class AppSettingsResolver
 {
@@ -66,7 +67,7 @@ class AppSettingsResolver
             return $this->memo[$memoKey];
         }
 
-        $default = config((string) $descriptor['config']);
+        $default = app(GlobalSettingsResolver::class)->value((string) $descriptor['config']);
 
         $rows = AppSetting::query()
             ->where('tenant_id', $tenantId)
@@ -126,9 +127,10 @@ class AppSettingsResolver
                 : null;
             $wildcardRaw = $deployOnly ? null : ($byKey[$key][AppSetting::WILDCARD] ?? null);
 
-            [$value, $source] = $this->resolveLayered($projectRaw, $wildcardRaw, config((string) $d['config']), $d);
+            $fallback = app(GlobalSettingsResolver::class)->value((string) $d['config']);
+            [$value, $source] = $this->resolveLayered($projectRaw, $wildcardRaw, $fallback, $d);
             [$inheritedValue, $inheritedSource] = $this->resolveLayered(null,
-                $projectKey === AppSetting::WILDCARD ? null : $wildcardRaw, config((string) $d['config']), $d);
+                $projectKey === AppSetting::WILDCARD ? null : $wildcardRaw, $fallback, $d);
 
             $out[] = [
                 'key' => $key,

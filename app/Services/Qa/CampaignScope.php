@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Qa;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Models\AgentRun;
 use App\Models\QaCampaign;
 use GuzzleHttp\Promise\Create;
@@ -141,7 +142,7 @@ final class CampaignScope
                         $generation = is_string($data['id'] ?? null) && preg_match('~^[a-zA-Z0-9_.:-]{1,160}$~D', $data['id']) ? $data['id'] : null;
                         if (! is_numeric($cost) && is_string($data['id'] ?? null) && $response->getStatusCode() === 200) {
                             try {
-                                $lookup = Http::withToken(config('ai.providers.openrouter.key'))->timeout(10)
+                                $lookup = Http::withToken(app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key'))->timeout(10)
                                     ->get('https://openrouter.ai/api/v1/generation', ['id' => $data['id']]);
                                 $cost = $lookup->successful() ? $lookup->json('data.total_cost') : null;
                                 $costSource = 'provider_generation';

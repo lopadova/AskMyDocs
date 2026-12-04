@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\TabularReview;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Ai\Providers\Internal\SdkAnonymousAgent;
 use App\Models\KnowledgeDocument;
@@ -198,7 +199,7 @@ class VisionColumnResolver
         $configured = config('kb.tabular_review.vision.provider') ?: config('kb.ocr.vision_llm.provider');
         $provider = $this->ai->provider(is_string($configured) && $configured !== '' ? $configured : null);
         $model = config('kb.tabular_review.vision.model') ?: config('kb.ocr.vision_llm.model');
-        $model = is_string($model) && $model !== '' ? $model : (string) (config("ai.providers.{$provider->name()}.models.text.default") ?? '');
+        $model = is_string($model) && $model !== '' ? $model : (string) (app(GlobalSettingsResolver::class)->value("ai.providers.{$provider->name()}.models.text.default") ?? '');
 
         $suffix = $format->promptSuffix($enumValues);
         $system = implode("\n", [

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Eval;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Eval\Metrics\CitationGroundednessMetric;
 use App\Eval\Metrics\CosineGroundednessMetric;
@@ -198,8 +199,8 @@ final class EvalRegistrar
                 $result = $search->searchWithContext(
                     query: $question,
                     projectKey: $projectKey,
-                    limit: (int) config('kb.default_limit', 8),
-                    minSimilarity: (float) config('kb.default_min_similarity', 0.30),
+                    limit: (int) app(GlobalSettingsResolver::class)->value('kb.default_limit', 8),
+                    minSimilarity: (float) app(GlobalSettingsResolver::class)->value('kb.default_min_similarity', 0.30),
                 );
 
                 $payload = self::buildSutPayload($result, $ai, $question, $projectKey);

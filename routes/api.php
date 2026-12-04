@@ -1014,6 +1014,12 @@ Route::middleware([
                 ->name('api.system-admin.tenants.update');
         });
 
+        Route::get('/runtime-settings', [\App\Http\Controllers\Api\SystemAdmin\GlobalSettingsController::class, 'index'])
+            ->name('api.system-admin.runtime-settings.index');
+        Route::put('/runtime-settings/{key}', [\App\Http\Controllers\Api\SystemAdmin\GlobalSettingsController::class, 'update'])
+            ->middleware([\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, 'throttle:30,1'])
+            ->name('api.system-admin.runtime-settings.update');
+
         Route::get('/super-admins', [\App\Http\Controllers\Api\SystemAdmin\SuperAdminController::class, 'index'])
             ->name('api.system-admin.super-admins.index');
         Route::get('/super-admins/{user}/tenants', [\App\Http\Controllers\Api\SystemAdmin\SuperAdminController::class, 'tenants'])

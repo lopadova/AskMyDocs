@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\EmailTriage;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Decisions\DecisionState;
 use Illuminate\Http\Client\RequestException;
@@ -18,7 +19,7 @@ final class TriageConfigurationAssistant
 
     public function suggest(string $prompt, array $current): array
     {
-        if (trim((string) config('ai.providers.openrouter.key')) === '') {
+        if (trim((string) app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key')) === '') {
             throw ValidationException::withMessages(['prompt' => 'Configura OpenRouter per usare l’assistente AI.']);
         }
         $state = DecisionState::fromArray(['request' => $prompt, 'current_rules' => $current['rules']]);

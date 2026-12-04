@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Qa;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use Illuminate\Http\Client\Events\ConnectionFailed;
 use Illuminate\Http\Client\Events\RequestSending;
 use Illuminate\Http\Client\Events\ResponseReceived;
@@ -101,7 +102,7 @@ final class InferenceLedger
         // The generation endpoint is read-only and is never an inference retry.
         if (! is_numeric($cost) && is_string($data['id'] ?? null) && $event->response->successful()) {
             try {
-                $lookup = Http::withToken(config('ai.providers.openrouter.key'))->timeout(12)
+                $lookup = Http::withToken(app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key'))->timeout(12)
                     ->get('https://openrouter.ai/api/v1/generation', ['id' => $data['id']]);
                 $cost = $lookup->successful() ? $lookup->json('data.total_cost') : null;
             } catch (\Throwable) {

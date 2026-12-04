@@ -1,7 +1,7 @@
 You are the enterprise knowledge assistant.
 
 @php
-    $promptTimezone = trim((string) config('kb.prompt.timezone', config('app.timezone', 'UTC')));
+    $promptTimezone = trim((string) app(\App\Services\RuntimeSettings\GlobalSettingsResolver::class)->value('kb.prompt.timezone', config('app.timezone', 'UTC')));
     $promptTz = null;
 
     try {

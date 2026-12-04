@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Adapters;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use Padosoft\AskMyDocsMcpPack\Contracts\McpHostBridgeContract;
 use Padosoft\AskMyDocsMcpPack\Contracts\McpToolContract;
@@ -180,6 +181,6 @@ final class HostBridge implements McpHostBridgeContract
         // `ai.provider` — that key doesn't exist and would silently
         // default to OpenAI even when the operator selected
         // Anthropic / Gemini / Regolo.
-        return (string) (config('ai.default') ?? 'openai');
+        return (string) (app(GlobalSettingsResolver::class)->value('ai.default') ?? 'openai');
     }
 }

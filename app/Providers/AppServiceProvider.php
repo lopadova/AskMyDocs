@@ -258,7 +258,8 @@ class AppServiceProvider extends ServiceProvider
 
         // v8.22 (Ciclo 3) — runtime config governance resolver. Singleton so its
         // per-request memo serves the AI hot path with at most one query per key.
-        $this->app->singleton(\App\Services\Admin\AppSettingsResolver::class);
+        $this->app->scoped(\App\Services\Admin\AppSettingsResolver::class);
+        $this->app->scoped(\App\Services\RuntimeSettings\GlobalSettingsResolver::class);
 
         // v6.0 — AI Act compliance host scaffold. Bind the upstream
         // contracts only when the optional packages are actually installed;

@@ -2,6 +2,7 @@
 
 namespace App\Ai;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\Providers\AnthropicProvider;
 use App\Ai\Providers\GeminiProvider;
 use App\Ai\Providers\OpenAiProvider;
@@ -59,24 +60,30 @@ class AiManager
     /** @var array<string, AiProviderInterface> */
     private array $resolved = [];
 
+    private array $providerRevisions = [];
+
     public function provider(?string $name = null): AiProviderInterface
     {
         $name ??= $this->tenantDefaultProviderName();
 
-        return $this->resolved[$name] ??= $this->resolve($name);
+        $revision = app(GlobalSettingsResolver::class)->providerRevision($name);
+        if (($this->providerRevisions[$name] ?? null) !== $revision) {
+            $this->resolved[$name] = $this->resolve($name);
+            $this->providerRevisions[$name] = $revision;
+        }
+
+        return $this->resolved[$name];
     }
 
     /**
      * v8.22 (Ciclo 3) — the chat provider for the active tenant: a runtime
      * `ai.provider` governance override (app_settings) when set, else
-     * `config('ai.default')`. Resolved lazily (no constructor change) and
-     * fully guarded — a governance/DB hiccup must never break the chat path,
-     * so any failure falls back to the config default (R43 OFF path = the
-     * pre-v8.22 behaviour exactly).
+     * the platform default. Tenant governance can fall back independently
+     * if its own table is unavailable.
      */
     private function tenantDefaultProviderName(): string
     {
-        $configDefault = (string) config('ai.default', 'openai');
+        $configDefault = (string) app(GlobalSettingsResolver::class)->value('ai.default', 'openai');
 
         try {
             $tenant = app(\App\Support\TenantContext::class)->current();
@@ -113,6 +120,7 @@ class AiManager
             return $provider;
         }
 
+        // The deploy default remains tied to the existing vector schema.
         $defaultName = config('ai.default', 'openai');
         $defaultProvider = $this->provider($defaultName);
 
@@ -166,14 +174,7 @@ class AiManager
 
     private function hasApiKey(string $provider): bool
     {
-        $key = match ($provider) {
-            // openai + gemini + regolo are on the SDK config shape (key, not api_key).
-            'openai' => config('ai.providers.openai.key'),
-            'gemini' => config('ai.providers.gemini.key'),
-            'regolo' => config('ai.providers.regolo.key'),
-            'openrouter' => config('ai.providers.openrouter.key'),
-            default => null,
-        };
+        $key = app(GlobalSettingsResolver::class)->value("ai.providers.{$provider}.key");
 
         return is_string($key) && $key !== '';
     }
@@ -315,6 +316,8 @@ class AiManager
         if (! $config) {
             throw new InvalidArgumentException("AI provider [{$name}] is not configured.");
         }
+
+        $config = app(GlobalSettingsResolver::class)->providerConfig($name, $config);
 
         return match ($name) {
             'openai' => new OpenAiProvider($config),

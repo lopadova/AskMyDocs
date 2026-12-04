@@ -2,6 +2,7 @@
 
 namespace App\Services\Kb;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Services\Kb\Retrieval\PreambleMatchDetector;
 use App\Services\Kb\Retrieval\QueryTagExtractor;
 use App\Services\Kb\Retrieval\RecencyScorer;
@@ -84,7 +85,7 @@ class Reranker
             return $chunks;
         }
 
-        if (! config('kb.reranking.enabled', true)) {
+        if (! app(GlobalSettingsResolver::class)->value('kb.reranking.enabled', true)) {
             return $chunks->take($limit)->values();
         }
 

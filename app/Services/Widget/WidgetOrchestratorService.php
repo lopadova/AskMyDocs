@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Widget;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Ai\AiManager;
 use App\Ai\AiResponse;
 use App\Models\WidgetKey;
@@ -926,7 +927,7 @@ final class WidgetOrchestratorService
      */
     private function providerSupportsToolCalling(): bool
     {
-        $provider = (string) (config('ai.default') ?? 'openai');
+        $provider = (string) (app(GlobalSettingsResolver::class)->value('ai.default') ?? 'openai');
 
         // ARCH — lista config-driven (config/widget.php › tool_calling_providers,
         // env WIDGET_TOOL_CALLING_PROVIDERS) invece di hardcoded: un operatore

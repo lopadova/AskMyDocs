@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Models\AppSetting;
 use App\Services\Admin\AppSettingsResolver;
 use App\Support\TenantContext;
@@ -82,7 +83,7 @@ final class AppSettingsController extends Controller
             $this->resolver->validateDraft($key, $value, $scope);
         }
         $provider = array_key_exists('ai.provider', $data['values']) ? $data['values']['ai.provider'] : $this->resolver->effective('ai.provider', $tenant);
-        $provider = $provider ?: config('ai.default');
+        $provider = $provider ?: app(GlobalSettingsResolver::class)->value('ai.default');
         $models = array_filter(array_intersect_key($data['values'], array_flip(\App\Services\Admin\AppSettingsAssistant::MODEL_KEYS)), fn ($value) => $value !== null && $value !== '');
         if ($models !== []) {
             $snapshot = $catalog->get($provider, $tenant);

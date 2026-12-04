@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Decisions\Models;
 
+use App\Services\RuntimeSettings\GlobalSettingsResolver;
 use App\Decisions\DecisionException;
 use App\Decisions\IndependentDecisionModel;
 use App\Decisions\DecisionResult;
@@ -29,7 +30,7 @@ final class JevDecisionModel implements IndependentDecisionModel
 
     private function request(array $state, array $questions, bool $independent): DecisionResult
     {
-        $key = config('ai.providers.openrouter.key');
+        $key = app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key');
         if (! is_string($key) || $key === '') {
             throw new DecisionException('OpenRouter API key is not configured.');
         }
