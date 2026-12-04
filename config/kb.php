@@ -4,18 +4,21 @@ use App\Support\AppSettings\RuntimeConfigOrigin;
 
 $runtimeOrigins = [];
 
-$kbFilesystemDisk = env('KB_FILESYSTEM_DISK');
+$kbFilesystemDisk = RuntimeConfigOrigin::capture($runtimeOrigins, 'sources.disk', 'KB_FILESYSTEM_DISK');
 
-// Laravel Cloud registers its bucket under the disk name exposed by
-// FILESYSTEM_DISK. Prefer an explicit KB override everywhere else, while
-// allowing Cloud to provide the actual configured disk name automatically.
-$kbFilesystemDisk ??= env('LARAVEL_CLOUD_DISK_CONFIG') !== null
-    ? env('FILESYSTEM_DISK', 'kb')
-    : 'kb';
+// Laravel Cloud registers its bucket under the configured filesystem alias.
+if ($kbFilesystemDisk === null) {
+    if (env('LARAVEL_CLOUD_DISK_CONFIG') !== null) {
+        $kbFilesystemDisk = RuntimeConfigOrigin::capture($runtimeOrigins, 'sources.disk', 'FILESYSTEM_DISK', 'kb');
+    } else {
+        $kbFilesystemDisk = 'kb';
+        $runtimeOrigins['sources.disk'] = 'default';
+    }
+}
 
 return [
     'freshdesk_case_studies' => ['enabled' => env('CONNECTOR_FRESHDESK_CASE_STUDIES_ENABLED', true)],
-    'embeddings_dimensions' => env('KB_EMBEDDINGS_DIMENSIONS', 1536),
+    'embeddings_dimensions' => RuntimeConfigOrigin::capture($runtimeOrigins, 'embeddings_dimensions', 'KB_EMBEDDINGS_DIMENSIONS', 1536),
     'default_min_similarity' => RuntimeConfigOrigin::capture($runtimeOrigins, 'default_min_similarity', 'KB_MIN_SIMILARITY', 0.30),
     'default_limit' => RuntimeConfigOrigin::capture($runtimeOrigins, 'default_limit', 'KB_DEFAULT_LIMIT', 8),
 
@@ -115,7 +118,7 @@ return [
         'enabled' => env('KB_HYBRID_SEARCH_ENABLED', false),
         // Fixed FTS dictionary — also the FALLBACK when per-query detection is
         // off or can't confidently determine the query language (v8.8/W5).
-        'fts_language' => env('KB_FTS_LANGUAGE', 'italian'),
+        'fts_language' => RuntimeConfigOrigin::capture($runtimeOrigins, 'hybrid_search.fts_language', 'KB_FTS_LANGUAGE', 'italian'),
         // v8.8/W5 — detect each query's language and stem with the matching
         // PostgreSQL dictionary instead of the fixed one above. Default OFF
         // (opt-in): when off, behaviour is byte-for-byte the previous fixed
@@ -1159,7 +1162,7 @@ return [
         | Optional path prefix applied to every ingested path. Useful when
         | multiple projects share the same bucket: set to e.g. "project-a/".
         */
-        'path_prefix' => env('KB_PATH_PREFIX', ''),
+        'path_prefix' => RuntimeConfigOrigin::capture($runtimeOrigins, 'sources.path_prefix', 'KB_PATH_PREFIX', ''),
 
         /*
         | Legacy absolute filesystem root. Kept for backward compatibility

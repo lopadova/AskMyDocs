@@ -1016,6 +1016,8 @@ Route::middleware([
 
         Route::get('/runtime-settings', [\App\Http\Controllers\Api\SystemAdmin\GlobalSettingsController::class, 'index'])
             ->name('api.system-admin.runtime-settings.index');
+        Route::get('/runtime-settings/deploy', \App\Http\Controllers\Api\SystemAdmin\DeploymentSettingsController::class)
+            ->name('api.system-admin.runtime-settings.deploy');
         Route::put('/runtime-settings/{key}', [\App\Http\Controllers\Api\SystemAdmin\GlobalSettingsController::class, 'update'])
             ->middleware([\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class, 'throttle:30,1'])
             ->name('api.system-admin.runtime-settings.update');

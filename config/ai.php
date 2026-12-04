@@ -2,7 +2,12 @@
 
 use App\Support\AppSettings\RuntimeConfigOrigin;
 
-$runtimeOrigins = [];
+$runtimeOrigins = ['providers.fake.embeddings_model' => 'default'];
+$fakeDimensions = RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.fake.dimensions', 'KB_EMBEDDINGS_DIMENSIONS', 1536);
+if (! is_numeric($fakeDimensions)) {
+    $fakeDimensions = 1536;
+    $runtimeOrigins['providers.fake.dimensions'] = 'default';
+}
 
 return [
 
@@ -56,7 +61,7 @@ return [
     |
     */
 
-    'embeddings_provider' => env('AI_EMBEDDINGS_PROVIDER'),
+    'embeddings_provider' => RuntimeConfigOrigin::capture($runtimeOrigins, 'embeddings_provider', 'AI_EMBEDDINGS_PROVIDER'),
 
     /*
     |--------------------------------------------------------------------------
@@ -132,7 +137,7 @@ return [
             'max_tokens' => is_numeric($v = env('OPENAI_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
                 'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openai.models.text.default', 'OPENAI_CHAT_MODEL', 'gpt-4o')],
-                'embeddings' => ['default' => env('OPENAI_EMBEDDINGS_MODEL', 'text-embedding-3-small')],
+                'embeddings' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openai.models.embeddings.default', 'OPENAI_EMBEDDINGS_MODEL', 'text-embedding-3-small')],
             ],
         ],
 
@@ -168,7 +173,7 @@ return [
             'max_tokens' => is_numeric($v = env('GEMINI_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
                 'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.gemini.models.text.default', 'GEMINI_CHAT_MODEL', 'gemini-2.0-flash')],
-                'embeddings' => ['default' => env('GEMINI_EMBEDDINGS_MODEL', 'text-embedding-004')],
+                'embeddings' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.gemini.models.embeddings.default', 'GEMINI_EMBEDDINGS_MODEL', 'text-embedding-004')],
             ],
         ],
 
@@ -192,7 +197,7 @@ return [
             'max_tokens' => is_numeric($v = env('OPENROUTER_MAX_TOKENS')) ? (int) $v : 4096,
             'models' => [
                 'text' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openrouter.models.text.default', 'OPENROUTER_CHAT_MODEL', 'openai/gpt-4o-mini')],
-                'embeddings' => ['default' => env('OPENROUTER_EMBEDDINGS_MODEL', 'openai/text-embedding-3-small')],
+                'embeddings' => ['default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.openrouter.models.embeddings.default', 'OPENROUTER_EMBEDDINGS_MODEL', 'openai/text-embedding-3-small')],
             ],
         ],
 
@@ -232,7 +237,7 @@ return [
                     'smartest' => env('REGOLO_CHAT_MODEL_SMARTEST', 'Llama-3.3-70B-Instruct'),
                 ],
                 'embeddings' => [
-                    'default' => env('REGOLO_EMBEDDINGS_MODEL', 'Qwen3-Embedding-8B'),
+                    'default' => RuntimeConfigOrigin::capture($runtimeOrigins, 'providers.regolo.models.embeddings.default', 'REGOLO_EMBEDDINGS_MODEL', 'Qwen3-Embedding-8B'),
                     // SDK signature is `int $dimensions` so the cast is
                     // load-bearing — a string would TypeError downstream.
                     // Same `is_numeric()` fallback as max_tokens / temperature
@@ -257,7 +262,7 @@ return [
         // on purpose. See app/Ai/Providers/FakeProvider.php + playwright.config.ts.
         'fake' => [
             'name' => 'fake',
-            'dimensions' => is_numeric($v = env('KB_EMBEDDINGS_DIMENSIONS')) ? (int) $v : 1536,
+            'dimensions' => (int) $fakeDimensions,
             // Authoritative model strings — FakeProvider reads these (via
             // modelName()) when stamping its AiResponse / EmbeddingsResponse,
             // and EmbeddingCacheService::resolveModelName() reads
