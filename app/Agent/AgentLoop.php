@@ -116,6 +116,10 @@ final readonly class AgentLoop
             $this->control->ensureActive($run);
             $memory = app(\App\Services\Chat\Reasoning\ConversationReasoning::class);
             $initialPlanning = app(\App\Agent\Planning\AgentInitialPlanning::class)->contract($run, $context, $tools, $capabilitySnapshot);
+            $manual = app(AgentProjectManual::class)->load($run, $context, $filters);
+            if (($manual['status'] ?? null) === 'ready') {
+                $initialPlanning = [...($initialPlanning ?? []), 'project_manual' => $manual];
+            }
             $understanding = $this->diagnostics->measure($run, $initialPlanning === null ? 'question.interpretation' : 'question.initial_plan',
                 fn () => app(\App\Services\Chat\ChatTurnInterpreter::class)->prepare($question, $context->projectKey,
                     $filters, $turnContext, $user instanceof User ? $user : null, $memory->runOwner($run), $memory->runTurn($run), $capabilitySnapshot,
@@ -132,6 +136,13 @@ final readonly class AgentLoop
                                 'interpretation_prompt_tokens' => $understanding->initialPlan['_interpretation_tokens']] : [],
                             'capability_hash' => $capabilitySnapshot->hash, 'status' => 'pending']]]])->save();
                 });
+            }
+        }
+        if ($understanding !== null && $understanding->manualSelection !== [] && ! $retrieved && $completed === []) {
+            $manualAnswer = $this->diagnostics->measure($run, 'kb.project_manual.revalidate',
+                fn () => app(AgentProjectManual::class)->response($run, $context, $understanding));
+            if ($manualAnswer !== null) {
+                return $manualAnswer;
             }
         }
         if ($sessionEvidence) {

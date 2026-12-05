@@ -1,0 +1,239 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Agent;
+
+use App\Agent\AgentRunDeadline;
+use App\Contracts\AgentRunHandler;
+use App\Http\Controllers\Api\KbProjectManualController;
+use App\Jobs\CompileProjectManualJob;
+use App\Models\AgentRun;
+use App\Models\Conversation;
+use App\Models\KbProjectManualDocument;
+use App\Models\KnowledgeDocument;
+use App\Models\KnowledgeDocumentAcl;
+use App\Models\ProjectMembership;
+use App\Models\User;
+use App\Services\Kb\Knowledge\PostPersistKnowledge;
+use App\Services\Kb\ProjectManual\ProjectManualCompiler;
+use App\Services\Kb\ProjectManual\ProjectManualPrompt;
+use App\Services\Kb\ProjectManual\ProjectManualReader;
+use App\Services\Kb\Retrieval\RetrievalFilters;
+use App\Support\TenantContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\TestCase;
+
+final class ProjectManualTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'project-manual.projects' => ['acme' => ['operations'], 'external' => ['operations']],
+            'kb.project_isolation.enabled' => true, 'rbac.enforced' => true,
+        ]);
+        app(TenantContext::class)->set('acme');
+    }
+
+    public function test_projects_compile_independently_and_rebuild_only_new_versions(): void
+    {
+        Queue::fake();
+        $actor = $this->actor();
+        $doc = $this->document('Operations', 'Open an intake before assigning a case.');
+        $this->document('Foreign', 'Never display this tenant content.', 'external');
+        $this->actingAs($actor);
+        Route::get('/api/kb/projects/{project}/wiki/home', KbProjectManualController::class);
+        $url = '/api/kb/projects/operations/wiki/home';
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'updating');
+
+        app(PostPersistKnowledge::class)->dispatch($doc);
+        Queue::assertPushed(CompileProjectManualJob::class, fn ($job) => $job->project === 'operations' && $job->tenant === 'acme');
+        $this->compile();
+        $first = KbProjectManualDocument::query()->findOrFail($doc->id);
+        $this->getJson($url)->assertOk()->assertJsonFragment(['text' => 'Open an intake before assigning a case.'])
+            ->assertJsonMissing(['title' => 'Foreign']);
+
+        $this->travel(1)->minutes();
+        $this->compile();
+        $this->assertSame($first->updated_at->toIso8601String(), $first->fresh()->updated_at->toIso8601String());
+        $body = 'Verify the intake before assigning a case.';
+        $doc->update(['version_hash' => hash('sha256', $body)]);
+        $doc->chunks()->update(['chunk_text' => $body, 'chunk_hash' => hash('sha256', $body)]);
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'updating');
+        $this->compile();
+        $this->getJson($url)->assertOk()->assertJsonFragment(['text' => $body]);
+
+        $doc->delete();
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'empty');
+        $this->actingAs(User::create(['name' => 'Outsider', 'email' => 'outside-manual@example.test', 'password' => 'password']));
+        $this->getJson($url)->assertNotFound();
+    }
+
+    public function test_reader_rechecks_document_acl_and_the_turn_filters(): void
+    {
+        $actor = $this->actor();
+        $private = $this->document('Restricted content', 'Private text.', restricted: true);
+        $visible = $this->document('Team procedure', 'Shared text.');
+        $this->compile();
+        $reader = app(ProjectManualReader::class);
+        $unfiltered = $reader->read('acme', 'operations', $actor, RetrievalFilters::forLegacyProject('operations'), true);
+        $this->assertSame([$visible->id], array_values(array_unique(array_column([...$unfiltered['core'], ...$unfiltered['recent']], 'document_id'))));
+
+        $filtered = $reader->read('acme', 'operations', $actor, new RetrievalFilters(projectKeys: ['operations'], docIds: [$private->id]), true);
+        $this->assertSame([], [...$filtered['core'], ...$filtered['recent']]);
+        $filtered = $reader->read('acme', 'operations', $actor, new RetrievalFilters(projectKeys: ['operations'], folderGlobs: ['other/**']), true);
+        $this->assertSame([], [...$filtered['core'], ...$filtered['recent']]);
+    }
+
+    #[TestWith([8000])]
+    #[TestWith([16000])]
+    #[TestWith([32000])]
+    public function test_prompt_limits_preserve_the_existing_two_call_budget(int $limit): void
+    {
+        config(['project-manual.tokens' => $limit, 'agent.two_call_search.interpretation_tokens' => 4000]);
+        $entries = array_map(fn ($i) => ['id' => hash('sha256', (string) $i), 'category' => 'procedures', 'title' => 'Procedure '.$i,
+            'text' => str_repeat('Check the submitted request before assigning a responsible contact. ', 22),
+            'heading' => 'Intake', 'imported_at' => null], range(1, 100));
+        $manual = ['core' => $entries, 'recent' => [], 'invoice_ids' => []];
+        $packer = app(ProjectManualPrompt::class);
+        $schema = ['required' => [], 'properties' => []];
+        $packed = $packer->append($manual, 'Interpret the request.', '{}', $schema, 'openrouter', 'openai/gpt-4o-mini', false);
+        $this->assertNotNull($packed);
+        $this->assertLessThanOrEqual($limit, $packed['tokens']);
+        $this->assertGreaterThan($limit - 1000, $packed['tokens']);
+        $this->assertSame([$entries[0]['id']], ProjectManualPrompt::selection(['m1'], $packed['ids']));
+        $this->assertSame([], ProjectManualPrompt::selection(['invalid'], $packed['ids']));
+        $compact = $packer->append($manual, str_repeat('Existing interpretation instructions. ', 500), '{}',
+            $schema, 'openrouter', 'openai/gpt-4o-mini', true);
+        $this->assertNull($compact);
+    }
+
+    #[TestWith(['overview'])]
+    #[TestWith(['invoices'])]
+    #[TestWith(['total'])]
+    #[TestWith(['revoked'])]
+    public function test_chat_uses_the_first_inference_and_checks_coverage_before_publishing(string $scenario): void
+    {
+        config(['queue.default' => 'redis', 'ai.default' => 'openrouter', 'ai.question_preprocessor.provider' => 'openrouter',
+            'ai.providers.openrouter.key' => 'fixture', 'reasoning.enabled' => true, 'reasoning.selective_validation' => false,
+            'agent.waves.combined_initial_planning' => false, 'agent.two_call_search.enabled' => false,
+            'kb.investigation.enabled' => true]);
+        Queue::fake();
+        $actor = $this->actor();
+        $doc = $this->document('Team procedure', 'Open an intake before assigning a case.');
+        $this->document('Secret', 'Do not reveal this passage to the model.', restricted: true);
+        foreach (range(1, 4) as $index) {
+            $this->document('Fattura F-00'.$index, 'Fattura F-00'.$index.' del 28/11/2026. Totale 45 EUR.', imported: now()->subDays(5 - $index));
+        }
+        $this->compile();
+        $question = match ($scenario) {
+            'invoices' => 'Quali sono le ultime tre fatture importate?',
+            'total' => 'Qual è il totale fatturato a novembre?',
+            default => 'Come funziona il progetto?',
+        };
+        $run = $this->runFor($actor, $question);
+        $snapshot = app(\App\Agent\AgentProjectManual::class)->load($run, \App\Agent\AgentExecutionContext::fromRun($run));
+        $this->assertSame('ready', $snapshot['status'] ?? null);
+        $this->assertNotNull(app(ProjectManualPrompt::class)->append(
+            $snapshot, 'Interpreter', '{}', ['required' => [], 'properties' => []], 'openrouter', 'openai/gpt-4o-mini', false));
+        $calls = [];
+        $seen = [];
+        Http::preventStrayRequests();
+        Http::fake(['openrouter.ai/api/v1/chat/completions' => function (Request $request) use (&$calls, &$seen, $scenario, $question, $actor, $doc) {
+            $calls[] = data_get($request->data(), 'response_format.json_schema.name');
+            $this->assertSame('chat_question_understanding', end($calls));
+            $messages = collect($request->data()['messages'])->pluck('content')->implode("\n");
+            $this->assertStringNotContainsString('Do not reveal this passage', $messages);
+            $seen = collect($request->data()['messages'])->map(fn ($message) => json_decode($message['content'], true))->filter()->all();
+            $procedures = collect($seen)->flatMap(fn ($body) => $body['recent_project_passages'] ?? $body['project_manual_passages'] ?? [])
+                ->firstWhere('title', 'Team procedure');
+            $selection = $scenario === 'invoices' ? [] : (isset($procedures['id']) ? [$procedures['id']] : []);
+            if ($scenario === 'revoked' && count($calls) === 1) {
+                KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
+                    'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
+            }
+
+            return Http::response(['model' => 'openai/gpt-4o-mini', 'usage' => ['prompt_tokens' => 6500, 'completion_tokens' => 100],
+                'choices' => [['finish_reason' => 'stop', 'message' => ['content' => json_encode(array_filter(
+                    $this->interpretation($question, $selection, $scenario === 'invoices' ? 3 : null),
+                    fn ($key) => $key !== 'project_manual_selection' || data_get($request->data(), 'response_format.json_schema.schema.properties.project_manual_selection') !== null,
+                    ARRAY_FILTER_USE_KEY), JSON_THROW_ON_ERROR)]]]]);
+        }]);
+
+        app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $run->refresh();
+        $this->assertSame(['chat_question_understanding'], $calls, json_encode([$seen, data_get($run->result_json, 'question_understanding.failure_details')]));
+        $this->assertSame(0, $run->toolExecutions()->count());
+        if (in_array($scenario, ['total', 'revoked'], true)) {
+            $this->assertNotSame('project_manual', data_get($run->result_json, 'response.grounding.route'));
+            $this->assertSame('reassess', data_get($run->result_json, 'session_research.state'));
+            return;
+        }
+        $this->assertSame(AgentRun::STATUS_COMPLETED, $run->status, json_encode([$seen, data_get($run->result_json, 'question_understanding')]));
+        $this->assertSame('project_manual', data_get($run->result_json, 'response.grounding.route'));
+        if ($scenario === 'invoices') {
+            $this->assertSame(['Fattura F-004', 'Fattura F-003', 'Fattura F-002'], array_column($run->result_json['response']['citations'], 'title'));
+        } else {
+            $this->assertSame($doc->id, data_get($run->result_json, 'response.citations.0.document_id'));
+            $this->assertStringContainsString('Open an intake', data_get($run->result_json, 'response.answer'));
+        }
+    }
+
+    private function actor(): User
+    {
+        $actor = User::create(['name' => 'Reader', 'email' => 'manual-reader@example.test', 'password' => 'password']);
+        ProjectMembership::create(['tenant_id' => 'acme', 'project_key' => 'operations', 'user_id' => $actor->id, 'role' => 'member']);
+        return $actor;
+    }
+
+    private function document(string $title, string $text, string $tenant = 'acme', bool $restricted = false, ?\DateTimeInterface $imported = null): KnowledgeDocument
+    {
+        $hash = hash('sha256', $text);
+        $document = KnowledgeDocument::create(['tenant_id' => $tenant, 'project_key' => 'operations', 'source_type' => 'text',
+            'title' => $title, 'source_path' => Str::slug($title).'.txt', 'status' => 'active', 'indexed_at' => $imported ?? now(),
+            'document_hash' => $hash, 'version_hash' => $hash, 'source_acl_enforced_at' => $restricted ? now() : null]);
+        $document->chunks()->create(['tenant_id' => $tenant, 'project_key' => 'operations', 'chunk_order' => 0,
+            'chunk_text' => $text, 'chunk_hash' => $hash]);
+        return $document;
+    }
+
+    private function compile(): void
+    {
+        app(ProjectManualCompiler::class)->compile('acme', 'operations', 20);
+    }
+
+    private function runFor(User $actor, string $question): AgentRun
+    {
+        $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $actor->id, 'project_key' => 'operations']);
+        $message = $conversation->messages()->create(['role' => 'user', 'content' => $question]);
+
+        return AgentRun::create(['run_id' => Str::uuid()->toString(), 'tenant_id' => 'acme', 'project_key' => 'operations',
+            'channel' => 'chat', 'actor_type' => 'user', 'actor_id' => (string) $actor->id, 'user_id' => $actor->id,
+            'conversation_id' => $conversation->id, 'locale' => 'it-IT', 'timezone' => 'Europe/Rome',
+            'status' => AgentRun::STATUS_QUEUED, 'input_json' => ['question' => $message->content, 'user_message_id' => $message->id,
+                'session_evidence' => true, 'concurrent_session' => true],
+            'budget_json' => [], 'counters_json' => [], 'result_json' => []]);
+    }
+
+    private function interpretation(string $question, array $selection, ?int $quantity): array
+    {
+        $focus = ['topic' => 'project information', 'identifiers' => [], 'aspect' => 'overview', 'fields' => ['*']];
+        $delivery = ['kind' => 'answer', 'quantity' => $quantity, 'freshness' => 'source_context'];
+
+        return ['language' => 'it', 'intent' => $question, 'action' => 'research', 'kb_queries' => [$question], 'mentions' => [],
+            'references_previous_turn' => false, 'focus' => $focus,
+            'subquestions' => [$focus + ['question' => $question, 'kb_queries' => [$question], 'context_mode' => 'new',
+                'requires_research' => true, 'deliverable' => $delivery]], 'context_mode' => 'new', 'requires_research' => true,
+            'requires_composition' => false, 'follow_up_target' => 'sources', 'deliverable' => $delivery, 'resolved_references' => [],
+            'transition' => 'new', 'needs_clarification' => false, 'clarification' => '', 'project_manual_selection' => $selection];
+    }
+}
