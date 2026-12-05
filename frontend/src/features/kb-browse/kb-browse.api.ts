@@ -4,6 +4,8 @@ import type { KbTreeMode, KbTreeResponse } from '../admin/admin.api';
 export interface ProjectManual {
     status: 'ready' | 'updating' | 'empty';
     updated_at: string | null;
+    can_refresh?: boolean;
+    needs_refresh?: boolean;
     sections: Array<{
         key: 'overview' | 'procedures' | 'decisions' | 'metrics' | 'recent';
         entries: Array<{
@@ -36,6 +38,11 @@ export const kbBrowseApi = {
             validateStatus: (status) => status === 200 || status === 404,
         });
         return status === 404 ? null : data;
+    },
+
+    async refreshManual(project: string): Promise<'queued' | 'current'> {
+        const { data } = await api.post<{ status: 'queued' | 'current' }>(`/api/admin/kb/projects/${encodeURIComponent(project)}/wiki/home/refresh`);
+        return data.status;
     },
 
     async tree(project: string | null, mode: KbTreeMode, ingestedFrom = '', ingestedTo = ''): Promise<KbTreeResponse> {

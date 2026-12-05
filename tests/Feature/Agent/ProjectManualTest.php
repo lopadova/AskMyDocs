@@ -21,6 +21,7 @@ use App\Services\Kb\ProjectManual\ProjectManualPrompt;
 use App\Services\Kb\ProjectManual\ProjectManualReader;
 use App\Services\Kb\Retrieval\RetrievalFilters;
 use App\Support\TenantContext;
+use Database\Seeders\RbacSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -92,6 +93,47 @@ final class ProjectManualTest extends TestCase
         $this->assertSame([], [...$filtered['core'], ...$filtered['recent']]);
         $filtered = $reader->read('acme', 'operations', $actor, new RetrievalFilters(projectKeys: ['operations'], folderGlobs: ['other/**']), true);
         $this->assertSame([], [...$filtered['core'], ...$filtered['recent']]);
+    }
+
+    public function test_an_admin_can_queue_creation_or_refresh_from_already_indexed_sources(): void
+    {
+        Queue::fake();
+        $this->seed(RbacSeeder::class);
+        $actor = $this->actor();
+        $doc = $this->document('Old intake procedure', 'Record the request before assignment.', imported: now()->subMonth());
+        $foreign = $this->document('Foreign', 'Never compile another tenant.', 'external');
+        $url = '/api/kb/projects/operations/wiki/home';
+        $refresh = '/api/admin/kb/projects/operations/wiki/home/refresh';
+        Route::get('/api/kb/projects/{project}/wiki/home', KbProjectManualController::class);
+        Route::post('/api/admin/kb/projects/{project}/wiki/home/refresh', [KbProjectManualController::class, 'refresh']);
+
+        $this->actingAs($actor)->getJson($url)->assertOk()->assertJsonPath('can_refresh', false)
+            ->assertJsonMissingPath('needs_refresh');
+        $this->postJson($refresh)->assertForbidden();
+        Queue::assertNothingPushed();
+
+        $actor->assignRole('admin');
+        $this->getJson($url)->assertOk()->assertJsonPath('can_refresh', true)->assertJsonPath('needs_refresh', true);
+        $this->postJson('/api/admin/kb/projects/other/wiki/home/refresh')->assertNotFound();
+        $this->postJson($refresh)->assertAccepted()->assertJsonPath('status', 'queued');
+        Queue::assertPushed(CompileProjectManualJob::class, fn ($job) => $job->tenant === 'acme'
+            && $job->project === 'operations' && $job->delay === 0);
+
+        $this->compile();
+        $this->getJson($url)->assertOk()->assertJsonPath('needs_refresh', false)
+            ->assertJsonFragment(['text' => 'Record the request before assignment.']);
+        $this->postJson($refresh)->assertOk()->assertJsonPath('status', 'current');
+        Queue::assertPushed(CompileProjectManualJob::class, 1);
+        $this->assertDatabaseMissing('kb_project_manual_documents', ['document_id' => $foreign->id]);
+
+        $replacement = 'Check the request before assignment.';
+        $doc->update(['version_hash' => hash('sha256', $replacement)]);
+        $doc->chunks()->update(['chunk_text' => $replacement, 'chunk_hash' => hash('sha256', $replacement)]);
+        $this->getJson($url)->assertOk()->assertJsonPath('needs_refresh', true);
+        $this->postJson($refresh)->assertAccepted();
+        $this->compile();
+        $this->getJson($url)->assertOk()->assertJsonPath('needs_refresh', false)->assertJsonFragment(['text' => $replacement]);
+        $this->assertSame(1, $doc->chunks()->count());
     }
 
     #[TestWith([8000])]

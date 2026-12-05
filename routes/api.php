@@ -804,6 +804,8 @@ Route::middleware([
         // admin KB group gate as `/api/admin/kb/evidence-tiers`.
         Route::post('/kb/wiki-maintain', [\App\Http\Controllers\Api\Admin\KbWikiMaintainController::class, 'maintain'])
             ->name('api.admin.kb.wiki-maintain');
+        Route::post('/kb/projects/{project}/wiki/home/refresh', [\App\Http\Controllers\Api\KbProjectManualController::class, 'refresh'])
+            ->name('api.admin.kb.project-manual.refresh');
 
         // v8.11/P10 — Wiki Explorer: browse typed wiki pages (auto/human tier),
         // promote an auto page to the human-vouched tier, discard (soft-delete)

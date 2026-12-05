@@ -140,6 +140,8 @@
 .kb-browse-document table { width: 100%; border-collapse: collapse; margin: 20px 0; }
 .kb-browse-document th, .kb-browse-document td { padding: 10px 12px; border-bottom: 1px solid var(--hairline); text-align: left; }
 .kb-project-manual { gap: 24px; }
+.kb-project-manual-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
+.kb-project-manual-refresh { display: grid; justify-items: start; gap: 4px; }
 .kb-project-manual h2 { margin: 0 0 12px; font-size: 17px; }
 .kb-project-manual h3 { margin: 0 0 4px; font-size: 14px; }
 .kb-project-manual nav ul { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
