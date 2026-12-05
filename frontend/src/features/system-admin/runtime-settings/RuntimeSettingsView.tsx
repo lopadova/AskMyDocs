@@ -7,6 +7,7 @@ import {
     changeRuntimeSetting, listRuntimeSettings, type RuntimeSetting, type SettingAction, type SettingValue,
 } from './runtime-settings.api';
 import { KB_GROUPS, PROVIDER_CARDS, PROVIDER_NAMES, RESULT_LABELS, RUNTIME_FIELDS, SOURCE_LABELS } from './runtime-settings-copy';
+import { RuntimeSettingsGuide } from '../../platform-assistant/RuntimeSettingsGuide';
 import { DeploymentSettingsCard } from './DeploymentSettingsCard';
 import { SettingHelp } from './SettingHelp';
 import './runtime-settings.css';
@@ -27,8 +28,8 @@ export function RuntimeSettingsView() {
     return <div className="runtime-settings">
         <header className="runtime-heading">
             <h1>{t('Platform runtime settings')}</h1>
-            <p>{t('Set platform defaults for chat and the Knowledge Base, and check deployment-managed settings.')}</p>
         </header>
+        <RuntimeSettingsGuide />
         <nav aria-label={t('Settings sections')} className="runtime-index">
             {data && <>
                 <a href="#default-chat">{t('Default chat')}</a>
