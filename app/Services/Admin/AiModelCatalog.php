@@ -17,6 +17,27 @@ class AiModelCatalog
 
     public function __construct(private readonly PricingSourceManager $prices) {}
 
+    public function cachedContextLength(string $provider, string $tenant, string $model): ?int
+    {
+        $cached = Cache::get($this->cacheKey($provider, $tenant));
+        foreach (($cached['models'] ?? []) as $entry) {
+            if ($entry['id'] === $model && is_numeric($entry['context_length'] ?? null) && $entry['context_length'] > 0) {
+                return (int) $entry['context_length'];
+            }
+        }
+
+        return null;
+    }
+
+    private function cacheKey(string $provider, string $tenant): string
+    {
+        $config = config('ai.providers.'.$provider, []);
+        $base = rtrim((string) ($config['url'] ?? ''), '/');
+        $credential = (string) ($config['key'] ?? '');
+
+        return 'settings:model-catalog:v1:'.hash_hmac('sha256', $tenant.'|'.$provider.'|'.$base.'|'.$credential, (string) config('app.key'));
+    }
+
     public function get(string $provider, string $tenant, bool $refresh = false): array
     {
         if (! in_array($provider, self::PROVIDERS, true)) {
@@ -25,7 +46,7 @@ class AiModelCatalog
         $config = app(GlobalSettingsResolver::class)->providerConfig($provider, config('ai.providers.'.$provider, []));
         $base = rtrim((string) ($config['url'] ?? ''), '/');
         $credential = (string) ($config['key'] ?? '');
-        $key = 'settings:model-catalog:v1:'.hash_hmac('sha256', $tenant.'|'.$provider.'|'.$base.'|'.$credential, (string) config('app.key'));
+        $key = $this->cacheKey($provider, $tenant);
         $cached = Cache::get($key);
         $header = ['provider' => $provider, 'configured' => $credential !== '',
             'default_model' => data_get($config, 'models.text.default'), 'models' => [], 'updated_at' => null, 'stale' => false, 'error' => null];

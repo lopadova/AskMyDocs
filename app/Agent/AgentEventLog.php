@@ -28,13 +28,16 @@ final readonly class AgentEventLog
         $hasMore = $hasMore || $run->events()->where('sequence', '>', $cursor)->exists();
         if (! $hasMore && ($run->isTerminal() || $run->status === AgentRun::STATUS_AWAITING_CONFIRMATION)) {
             $type = 'run.'.$run->status;
-            if (! in_array($type, array_column($events, 'type'), true)) {
+            $ordersEnded = $run->isTerminal() && isset($run->result_json[AgentProgressiveOrders::STATE])
+                && ($run->events()->where('type', $type)->exists() || $after > (int) $run->last_sequence);
+            if (! $ordersEnded && ! in_array($type, array_column($events, 'type'), true)) {
                 $cursor = max($cursor, (int) $run->last_sequence) + 1;
                 $copy = $this->messages->format($run->locale, $type);
                 $events[] = [
                     'run_id' => $run->run_id, 'conversation_id' => $run->conversation_id, 'sequence' => $cursor, 'type' => $type, 'phase' => 'run',
                     ...$copy, 'progress' => null, 'can_cancel' => false,
-                    'data' => ['status_snapshot' => true, 'requested_extension' => data_get($run->budget_json, 'requested_extension')],
+                    'data' => ['status_snapshot' => true, 'requested_extension' => data_get($run->budget_json, 'requested_extension'),
+                        ...$run->isTerminal() ? app(AgentProgressiveOrders::class)->terminalSnapshot($run) : []],
                     'created_at' => $run->updated_at?->toIso8601String(),
                 ];
             }

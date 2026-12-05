@@ -170,8 +170,9 @@ final class OpenRouterProvider implements AiProviderInterface
         }
 
         $baseUrl = rtrim($this->config['url'] ?? 'https://openrouter.ai/api/v1', '/');
-        $parameters = $this->supportedParameters($baseUrl, $payload['model'], $options['timeout'] ?? null);
-        if ($parameters !== null && ! in_array('temperature', $parameters, true)) {
+        $cachedOnly = ($options['cached_capabilities_only'] ?? false) === true;
+        $parameters = $this->supportedParameters($baseUrl, $payload['model'], $options['timeout'] ?? null, $cachedOnly);
+        if (($cachedOnly || $parameters !== null) && ! in_array('temperature', $parameters ?? [], true)) {
             // Sampling is optional. Keep required tools/schema unchanged while
             // using the model's native sampling when its catalog disallows it.
             unset($payload['temperature']);
@@ -212,10 +213,13 @@ final class OpenRouterProvider implements AiProviderInterface
     }
 
     /** Unknown capabilities preserve the request; never guess from model names. */
-    private function supportedParameters(string $baseUrl, string $model, ?float $timeoutSeconds = null): ?array
+    private function supportedParameters(string $baseUrl, string $model, ?float $timeoutSeconds = null, bool $cachedOnly = false): ?array
     {
         try {
-            return Cache::remember('openrouter-parameters:'.hash('sha256', $baseUrl.'|'.$model), 3600, function () use ($baseUrl, $model, $timeoutSeconds) {
+            $cacheKey = 'openrouter-parameters:'.hash('sha256', $baseUrl.'|'.$model);
+            if ($cachedOnly) return Cache::get($cacheKey);
+
+            return Cache::remember($cacheKey, 3600, function () use ($baseUrl, $model, $timeoutSeconds) {
                 $response = Http::timeout(min(10, $timeoutSeconds ?? 10))->get($baseUrl.'/models/'.str_replace('%2F', '/', rawurlencode($model)).'/endpoints');
                 $endpoints = $response->successful() ? $response->json('data.endpoints') : null;
                 if (! is_array($endpoints) || $endpoints === []

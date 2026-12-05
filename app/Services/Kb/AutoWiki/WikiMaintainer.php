@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Kb\AutoWiki;
 
 use App\Jobs\AutoWikiCompilerJob;
+use App\Jobs\CompileProjectManualJob;
 use App\Models\KnowledgeDocument;
 use App\Support\TenantContext;
 
@@ -53,6 +54,7 @@ class WikiMaintainer
 
         foreach ($projects as $project) {
             $this->indexBuilder->buildProjectIndex($tenantId, $project);
+            CompileProjectManualJob::schedule($tenantId, $project);
 
             $lint = $this->linter->lint($tenantId, $project);
             $lintIssues += (int) array_sum($lint['counts']);

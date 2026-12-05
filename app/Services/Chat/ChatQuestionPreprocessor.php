@@ -7,6 +7,7 @@ namespace App\Services\Chat;
 use App\Ai\AiManager;
 use App\Agent\Capabilities\AgentCapabilitySnapshot;
 use App\Services\Chat\Reasoning\FocusContract;
+use App\Services\Kb\ProjectManual\ProjectManualPrompt;
 use App\Support\SupportedLocale;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -176,10 +177,13 @@ Your platform mission is to understand the user's actual information need and an
 VERIFIED SESSION MEMORY: reasoning_context.verified_facts contains source-bound facts, their acquisition time, expiration, source namespace and verification. For EACH active subquestion propose one memory_decisions entry using its zero-based task_index. Select only existing fact_ids that actually answer that task. Set complete=true only if these facts cover EVERY requested aspect, without new conclusions, missing details or assumed collection completeness. Different source namespaces can identify different entities even with equal codes. For a collection set collection=true and scope_matches=true ONLY if a $collection fact attests the same filters, ordering, pagination and scope. For an individual record set collection=false and scope_matches=false. For partial coverage, missing_question is a standalone request ONLY for missing information; otherwise use an empty string. Set refresh_requested=true when the CURRENT user explicitly asks to refresh, recheck, verify right now or obtain a newer observation. Repeating an ordinary factual question does not itself request a refresh. Expired facts are usable only for an explicit historical recap. Never renew timestamps or invent a fact ID. With no usable facts return an entry with fact_ids=[], complete=false. Greetings, provenance and clarifications may use memory_decisions=[]. Keep the normal research proposal and search seeds until the host checks the memory; the host will bypass research for covered tasks. This memory gate applies to ordinary repeated factual questions as well as contextual questions.
 MEMORY;
         }
-        if ($initialPlanning !== null) {
+        if (isset($initialPlanning['schema'])) {
             $schema['properties']['initial_plan'] = $initialPlanning['schema'];
             $schema['required'][] = 'initial_plan';
             $system .= "\n".$initialPlanning['instructions'];
+        }
+        if ($initialPlanning['two_call_search'] ?? false) {
+            $system .= ' For a new request for exact current fields of one identified record, use a single direct lookup when the catalog supports it and use the exact field keys or declared field roles. For a request to reproduce one whole named source, use read_source and search for that exact title or document ID. General explanations, paraphrases, comparisons, conditions and recommendations are not direct lookups.';
         }
         // Historical plans are not active requests. Keep navigation anchors and
         // actual user dialogue without replaying old output-shaped task graphs.
@@ -193,28 +197,51 @@ MEMORY;
         $system .= ' A named email/document title is a literal discovery target: include the exact title in mentions and task identifiers, even if its words are ordinary nouns. Keep a source title separate from its date/time qualifier: include the literal title and clock time as separate identifiers when both identify a message, and preserve the requested date/time in intent and searches. Never append a date phrase to the title identifier. Field labels such as AWB, ticket and shipment are not part of a following numeric code; preserve intrinsic record prefixes such as U123 and ORDER-123. available_capabilities is the host-authorized inventory for THIS chat and its selected sources. Understand the request using its declared entities, operations and required inputs BEFORE planning research. It describes available functions, never retrieved business facts or guaranteed connectivity. If the requested target or operation is undefined and cannot be resolved from dialogue, ask clarification before any search. A supplied name can be resolved using an available candidate lookup: do not demand an ID that the lookup itself can retrieve. Do not invent tools, permissions, records or broad objectives. Preserve unsupported requests as explicit tasks; do not silently drop them or substitute a different operation.';
         try {
             $system .= app(\App\Agent\AgentTenantInstructions::class)->prompt(app(\App\Support\TenantContext::class)->current());
-            $response = $this->ai->chatWithProvider(
-                (string) config('ai.question_preprocessor.provider', 'openrouter'),
-                $system,
-                [['role' => 'user', 'content' => json_encode([
+            $provider = (string) config('ai.question_preprocessor.provider', 'openrouter');
+            $model = (string) config('ai.question_preprocessor.model', 'openai/gpt-4o-mini');
+            $input = json_encode([
                     'question' => mb_substr($providerQuestion, 0, 10000),
                     'conversation_context' => $conversationContext === null ? null : mb_substr($conversationContext, 0, 3000),
                     'company_profile' => $profile,
                     'reasoning_context' => $modelContext,
                     'available_capabilities' => $capabilities?->compact(),
-                    ...$initialPlanning === null ? [] : ['available_tools' => $initialPlanning['tools']],
+                    ...isset($initialPlanning['tools']) ? ['available_tools' => $initialPlanning['tools']] : [],
                     ...$correction === null ? [] : ['validation_error' => $correction],
                     ...$correctionDetails === [] ? [] : ['validation_details' => $correctionDetails],
-                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]],
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $manual = $correction === null && isset($initialPlanning['project_manual'])
+                ? rescue(fn () => app(ProjectManualPrompt::class)->append($initialPlanning['project_manual'], $system, $input, $schema,
+                    $provider, $model, $initialPlanning['two_call_search'] ?? false), null, false)
+                : null;
+            $response = $this->ai->chatWithProvider(
+                $provider,
+                $manual['system'] ?? $system,
+                $manual['messages'] ?? [['role' => 'user', 'content' => $input]],
                 [
-                    'model' => (string) config('ai.question_preprocessor.model', 'openai/gpt-4o-mini'),
+                    'model' => $model,
                     'temperature' => 0,
-                    'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'chat_question_understanding', 'strict' => true, 'schema' => $schema]],
+                    ...($initialPlanning['two_call_search'] ?? false) && $correction === null ? ['cached_capabilities_only' => true] : [],
+                    'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'chat_question_understanding', 'strict' => true, 'schema' => $manual['schema'] ?? $schema]],
                 ],
             );
             $failureStage = 'invalid_json';
             $component = 'interpretation_contract';
             $data = json_decode(strtr(trim($response->content), $references), true, 512, JSON_THROW_ON_ERROR);
+            $manualSelection = [];
+            $verifiedInvoiceSelection = false;
+            if ($manual !== null && is_array($data)) {
+                $manualSelection = ProjectManualPrompt::selection($data[ProjectManualPrompt::FIELD] ?? null, $manual['ids']);
+                unset($data[ProjectManualPrompt::FIELD]);
+                $invoiceCount = \App\Agent\AgentProjectManual::importedInvoiceCount($question);
+                if ($invoiceCount !== null && count($manual['invoice_ids']) >= $invoiceCount) {
+                    // This exact request has a locally verified ordered collection.
+                    $manualSelection = array_slice($manual['invoice_ids'], 0, $invoiceCount);
+                    $verifiedInvoiceSelection = true;
+                }
+                if ($manualSelection !== []) {
+                    $data = ProjectManualPrompt::preserveResearch($data, array_keys($manual['ids']), $question, $verifiedInvoiceSelection);
+                }
+            }
             $initialPlan = null;
             $memoryDecisions = [];
             if ($verifiedMemory && is_array($data)) {
@@ -234,9 +261,12 @@ MEMORY;
                     }
                 }
             }
-            if ($initialPlanning !== null && is_array($data)) {
+            if (isset($initialPlanning['schema']) && is_array($data)) {
                 $initialPlan = is_array($data['initial_plan'] ?? null) ? $data['initial_plan'] : null;
                 unset($data['initial_plan']);
+                if (array_intersect_key($initialPlan ?? [], ['_two_call' => true, '_interpretation_tokens' => true]) !== []) {
+                    $initialPlan = null;
+                }
             }
             $interpretationRequired = array_diff($schema['required'], ['initial_plan']);
             if (! is_array($data)
@@ -382,7 +412,12 @@ MEMORY;
             if (($data['requires_research'] ?? null) === false) {
                 $queries = [];
             }
-            if (config('reasoning.selective_validation') && in_array($action,
+            $twoCallKind = ($initialPlanning['two_call_search'] ?? false) && $correction === null
+                && $response->provider === 'openrouter' && $response->promptTokens > 0
+                && $response->promptTokens <= (int) config('agent.two_call_search.interpretation_tokens')
+                && array_diff_key($proposedFocus, ['resolved_references' => true]) == array_diff_key($focus, ['resolved_references' => true])
+                ? \App\Agent\AgentTwoCallSearch::interpretationKind($question, $data, $focus, $initialPlan) : null;
+            if ($twoCallKind !== 'document' && config('reasoning.selective_validation') && in_array($action,
                 [QuestionAction::Provenance, QuestionAction::ReadSource, QuestionAction::Greeting, QuestionAction::Capabilities, QuestionAction::Clarify], true)) {
                 $failureStage = 'provider_unavailable';
                 $component = 'shortcut_operation';
@@ -437,7 +472,8 @@ MEMORY;
             }
             // A turn-level correction must not weaken the live part of a compound request.
             $current = ($deliverable['freshness'] ?? null) === 'current' || ($tasks[0]['deliverable']['freshness'] ?? null) === 'current';
-            if ($textSession && config('reasoning.selective_validation') && count($tasks) <= 1 && $current && $action !== QuestionAction::Recheck
+            if ($twoCallKind !== 'record' && $textSession && config('reasoning.selective_validation') && count($tasks) <= 1 && $current && $action !== QuestionAction::Recheck
+                && ! $verifiedInvoiceSelection
                 && app(\App\Services\Chat\Reasoning\CurrentTaskVerifier::class)->asksOnlyForDocumentedInformation(
                     $question, $data['references_previous_turn'] ? ($reasoningContext ?? []) : []
                 )) {
@@ -462,7 +498,7 @@ MEMORY;
                 contextMode: isset($data['context_mode']) ? QuestionContextMode::from($data['context_mode']) : null,
                 requiresResearch: $data['requires_research'] ?? null, memoryDecisions: $memoryDecisions,
                 requiresComposition: $data['requires_composition'] ?? false, followUpTarget: $data['follow_up_target'] ?? 'sources',
-                deliverable: $deliverable);
+                deliverable: $deliverable, manualSelection: $manualSelection);
             // Completing a declaration for an already selected, registered ID
             // changes no task or tool input. Other normalizations still discard
             // the combined proposal and require ordinary plan validation.
@@ -472,6 +508,10 @@ MEMORY;
             if ($initialPlan === null || ! $understanding->needsResearch()) {
                 return $understanding;
             }
+            if ($twoCallKind !== null) {
+                $initialPlan['_two_call'] = $twoCallKind;
+                $initialPlan['_interpretation_tokens'] = $response->promptTokens;
+            }
             return new QuestionUnderstanding($understanding->language, $understanding->intent, $understanding->kbQueries,
                 $understanding->mentions, $understanding->referencesPreviousTurn, $understanding->available,
                 $understanding->focus, $understanding->subquestions, $understanding->resolvedReferences,
@@ -479,7 +519,7 @@ MEMORY;
                 $understanding->failureReason, $understanding->action, $understanding->contextMode,
                 $understanding->requiresResearch, $initialPlan, $understanding->memoryDecisions,
                 requiresComposition: $understanding->requiresComposition, followUpTarget: $understanding->followUpTarget,
-                deliverable: $understanding->deliverable);
+                deliverable: $understanding->deliverable, manualSelection: $understanding->manualSelection);
         } catch (Throwable $exception) {
             $details = ['component' => $component, 'exception_class' => $exception::class];
             // Closed server messages only: never serialize provider bodies,

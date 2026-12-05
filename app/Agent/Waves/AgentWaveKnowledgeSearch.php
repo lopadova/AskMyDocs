@@ -30,13 +30,16 @@ final class AgentWaveKnowledgeSearch
     public function search(string $query, AgentRun $run, AgentExecutionContext $context, RetrievalFilters $filters): AgentToolActionResult
     {
         $understanding = QuestionUnderstanding::fromArray((array) data_get($run->result_json, 'question_understanding', []));
-        $identifiers = $this->identifiersForQuery($query, $understanding);
+        $identifiers = data_get($run->result_json, \App\Agent\AgentProgressiveOrders::STATE.'.ids')
+            ?? $this->identifiersForQuery($query, $understanding);
         $stats = [];
         $exact = collect();
         $semantic = collect();
         $diagnostics = app(\App\Agent\Debug\RunDiagnostics::class)->observer($run);
         $alreadyCollected = $this->collectedEvidence($run);
-        if (config('agent.waves.exact_source_fast_path', false)) {
+        if (config('agent.waves.exact_source_fast_path', false)
+            || (data_get($run->result_json, 'initial_plan.two_call_kind') === 'document'
+                && app(\App\Agent\AgentTwoCallSearch::class)->enabled($run))) {
             $direct = $this->readIdentifiedSource($query, $run, $context, $filters, $understanding, $alreadyCollected, $diagnostics);
             if ($direct !== null) {
                 return $direct;

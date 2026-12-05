@@ -445,6 +445,7 @@ const sessionsConversationRoute = createRoute({
 // thread can open the exact source a reader just cited.
 const knowledgeSearchSchema = z.object({
     doc: z.coerce.number().int().positive().optional(),
+    project: z.string().max(120).optional(),
 });
 
 const knowledgeRoute = createRoute({

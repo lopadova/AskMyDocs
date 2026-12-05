@@ -8,6 +8,13 @@ return [
         'release' => env('APP_RELEASE'),
     ],
     'tenant_instructions' => '',
+    'two_call_search' => [
+        'enabled' => (bool) env('AGENT_TWO_CALL_SEARCH', false),
+        'interpretation_tokens' => 4000,
+        'answer_tokens' => 8000,
+        'answer_timeout_seconds' => 8,
+        'fallback_timeout_seconds' => 20,
+    ],
     'waves' => [
         'enabled' => (bool) env('AGENT_WAVES_ENABLED', true),
         'combined_initial_planning' => (bool) env('AGENT_COMBINED_INITIAL_PLANNING', true),
@@ -23,6 +30,10 @@ return [
         'minimum_dispatch_seconds' => max(1, (int) env('AGENT_WAVE_MINIMUM_DISPATCH_SECONDS', 5)),
     ],
     'progressive' => ['enabled' => (bool) env('AGENT_PROGRESSIVE_ANSWERS_ENABLED', true)],
+    'progressive_orders' => [
+        'enabled' => (bool) env('AGENT_PROGRESSIVE_ORDERS', false),
+        'contract' => json_decode((string) env('AGENT_PROGRESSIVE_ORDERS_CONTRACT', ''), true),
+    ],
     'session_evidence' => [
         'previous_turns' => 12,
         'previous_bytes' => max(0, (int) env('AGENT_SESSION_EVIDENCE_BYTES', 262144)),

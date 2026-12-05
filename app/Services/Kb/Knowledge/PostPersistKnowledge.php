@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Kb\Knowledge;
 
 use App\Jobs\AutoWikiCompilerJob;
+use App\Jobs\CompileProjectManualJob;
 use App\Models\KnowledgeDocument;
 use Illuminate\Support\Facades\Log;
 
@@ -13,6 +14,7 @@ final class PostPersistKnowledge
     public function dispatch(KnowledgeDocument $document): void
     {
         if (data_get($document->metadata, 'generated_fixture') === true || data_get($document->metadata, 'autowiki_concept')) return;
+        CompileProjectManualJob::schedule($document->tenant_id, $document->project_key);
         try {
             if (app(KnowledgeSpecificationService::class)->effective($document->tenant_id, $document->project_key) !== null) {
                 app(KnowledgeEnrichment::class)->schedule($document);

@@ -16,6 +16,7 @@ final readonly class AgentLoopOutcome
         public AgentEvidenceEnvelope $evidence,
         public array $completedActions,
         public ?string $stopReason = null,
+        public ?AgentAnswer $answer = null,
     ) {}
 
     public static function assessSession(AgentEvidenceEnvelope $evidence, ?QuestionUnderstanding $understanding, array $completed = []): self

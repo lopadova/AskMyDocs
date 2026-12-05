@@ -29,9 +29,15 @@ final class AgentRunDeadline
     {
         $invocation = collect(array_reverse(self::$invocations))->first(
             fn (array $entry) => $entry['tenant'] === $context->tenantId && $entry['uuid'] === $context->runId);
-        if ($invocation === null) return null;
-        return max(0, $invocation['timeout'] - max(0, $invocation['start']->diffInSeconds(now(), false))
+        $remaining = $invocation === null ? null : max(0, $invocation['timeout'] - max(0, $invocation['start']->diffInSeconds(now(), false))
             - max(0, (float) config('agent.finalization.safety_seconds', 5)));
+        if (! config('agent.two_call_search.enabled', false) || $context->channel !== 'chat') return $remaining;
+
+        $deadline = AgentRun::query()->forTenant($context->tenantId)->where('run_id', $context->runId)
+            ->toBase()->value('result_json->two_call_search->deadline');
+        $fallback = AgentTwoCallSearch::secondsUntil($deadline);
+
+        return $fallback === null ? $remaining : min($remaining ?? INF, $fallback);
     }
 
     public function remaining(?AgentRun $run): float
@@ -68,7 +74,7 @@ final class AgentRunDeadline
         $elapsed = max(0, $start->diffInSeconds(now(), false));
         $safety = max(0, (float) config('agent.finalization.safety_seconds', 5));
 
-        return max(0, $timeout - $elapsed - $safety);
+        return min(max(0, $timeout - $elapsed - $safety), AgentTwoCallSearch::fallbackSeconds($run) ?? INF);
     }
 
     public function canStart(?AgentRun $run, float $minimumSeconds): bool

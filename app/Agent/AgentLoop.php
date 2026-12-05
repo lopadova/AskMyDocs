@@ -83,6 +83,12 @@ final readonly class AgentLoop
         $tools = $this->registry->forResearch($run, $context);
         $capabilitySnapshot = $this->capabilities->build($tools);
 
+        if ((isset($run->result_json[AgentProgressiveOrders::STATE])
+            || (config('agent.progressive_orders.enabled') && data_get($run->input_json, 'web_text_turn')))
+            && $this->diagnostics->measure($run, 'orders.route', fn () => app(AgentProgressiveOrders::class)->start($run, $tools))) {
+            return new AgentLoopOutcome('request_research', $evidence, $completed);
+        }
+
         if (config('reasoning.enabled')) {
             $evidence = $this->authorizedEvidence($run, $context, $evidence);
             // Old action payloads are a second route into the planner. Keep only freshly
@@ -110,6 +116,10 @@ final readonly class AgentLoop
             $this->control->ensureActive($run);
             $memory = app(\App\Services\Chat\Reasoning\ConversationReasoning::class);
             $initialPlanning = app(\App\Agent\Planning\AgentInitialPlanning::class)->contract($run, $context, $tools, $capabilitySnapshot);
+            $manual = app(AgentProjectManual::class)->load($run, $context, $filters);
+            if (($manual['status'] ?? null) === 'ready') {
+                $initialPlanning = [...($initialPlanning ?? []), 'project_manual' => $manual];
+            }
             $understanding = $this->diagnostics->measure($run, $initialPlanning === null ? 'question.interpretation' : 'question.initial_plan',
                 fn () => app(\App\Services\Chat\ChatTurnInterpreter::class)->prepare($question, $context->projectKey,
                     $filters, $turnContext, $user instanceof User ? $user : null, $memory->runOwner($run), $memory->runTurn($run), $capabilitySnapshot,
@@ -120,9 +130,19 @@ final readonly class AgentLoop
                     $locked = AgentRun::query()->whereKey($run->id)->lockForUpdate()->firstOrFail();
                     $run->forceFill(['result_json' => [...($locked->result_json ?? []), 'question_understanding' => $understanding->toArray(),
                         'capability_manifest' => ['hash' => $capabilitySnapshot->hash, 'capabilities' => $capabilitySnapshot->compact()],
-                        ...$understanding->initialPlan === null ? [] : ['initial_plan' => ['proposal' => $understanding->initialPlan,
+                        ...$understanding->initialPlan === null ? [] : ['initial_plan' => [
+                            'proposal' => array_diff_key($understanding->initialPlan, ['_two_call' => true, '_interpretation_tokens' => true]),
+                            ...isset($understanding->initialPlan['_two_call']) ? ['two_call_kind' => $understanding->initialPlan['_two_call'],
+                                'interpretation_prompt_tokens' => $understanding->initialPlan['_interpretation_tokens']] : [],
                             'capability_hash' => $capabilitySnapshot->hash, 'status' => 'pending']]]])->save();
                 });
+            }
+        }
+        if ($understanding !== null && $understanding->manualSelection !== [] && ! $retrieved && $completed === []) {
+            $manualAnswer = $this->diagnostics->measure($run, 'kb.project_manual.revalidate',
+                fn () => app(AgentProjectManual::class)->response($run, $context, $understanding));
+            if ($manualAnswer !== null) {
+                return $manualAnswer;
             }
         }
         if ($sessionEvidence) {

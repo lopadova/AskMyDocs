@@ -1,6 +1,23 @@
 import { api } from '../../lib/api';
 import type { KbTreeMode, KbTreeResponse } from '../admin/admin.api';
 
+export interface ProjectManual {
+    status: 'ready' | 'updating' | 'empty';
+    updated_at: string | null;
+    sections: Array<{
+        key: 'overview' | 'procedures' | 'decisions' | 'metrics' | 'recent';
+        entries: Array<{
+            id: string;
+            document_id: number;
+            chunk_id: number;
+            title: string;
+            heading: string;
+            text: string;
+            imported_at: string | null;
+        }>;
+    }>;
+}
+
 /**
  * Reader-side KB tree.
  *
@@ -14,6 +31,13 @@ import type { KbTreeMode, KbTreeResponse } from '../admin/admin.api';
  * never returns soft-deleted documents (R2).
  */
 export const kbBrowseApi = {
+    async manual(project: string): Promise<ProjectManual | null> {
+        const { data, status } = await api.get<ProjectManual>(`/api/kb/projects/${encodeURIComponent(project)}/wiki/home`, {
+            validateStatus: (status) => status === 200 || status === 404,
+        });
+        return status === 404 ? null : data;
+    },
+
     async tree(project: string | null, mode: KbTreeMode, ingestedFrom = '', ingestedTo = ''): Promise<KbTreeResponse> {
         const { data } = await api.get<KbTreeResponse>('/api/kb/tree', {
             params: {

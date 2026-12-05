@@ -65,9 +65,15 @@ final readonly class AgentEventPublisher
             // Terminal progress and durable tool state commit together. Emit each
             // interrupted tool before the terminal event so connected clients close it too.
             if ($locked->isTerminal() && in_array($type, ['run.failed', 'run.cancelled', 'run.completed', 'run.partial'], true)) {
+                $orders = isset($locked->result_json[AgentProgressiveOrders::STATE]);
                 foreach (app(AgentTerminalExecutionFinalizer::class)->close($locked) as $outcome) {
-                    $this->publish($locked, 'tool.failed', 'tool.failed', ['tool' => $outcome['tool']],
+                    $label = $orders ? [] : ['tool' => $outcome['tool']];
+                    if ($orders) unset($outcome['tool']);
+                    $this->publish($locked, 'tool.failed', $orders ? null : 'tool.failed', $label,
                         [...$outcome, 'outcome_unknown' => true], canCancel: false);
+                }
+                if ($orders) {
+                    $data['order_executions'] = array_column($locked->result_json['completed_actions'] ?? [], 'execution_id');
                 }
             }
             // The append log is authoritative, including runs affected by an older
@@ -146,6 +152,13 @@ final readonly class AgentEventPublisher
     public function serialize(AgentRunEvent $event): array
     {
         $payload = is_array($event->payload_json) ? $event->payload_json : [];
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        if (isset($data['order_executions'])) {
+            $run = $event->run->fresh();
+            $snapshot = $run === null ? [] : app(AgentProgressiveOrders::class)->snapshot($run, $data['order_executions']);
+            unset($data['order_executions']);
+            $data['order_lookup'] = $snapshot === [] ? null : $snapshot;
+        }
 
         return [
             'run_id' => $event->run->run_id,
@@ -159,7 +172,7 @@ final readonly class AgentEventPublisher
             'message' => $event->message,
             'progress' => $payload['progress'] ?? null,
             'can_cancel' => (bool) ($payload['can_cancel'] ?? false),
-            'data' => is_array($payload['data'] ?? null) ? $payload['data'] : [],
+            'data' => $data,
             'created_at' => $event->created_at?->toIso8601String(),
         ];
     }

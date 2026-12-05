@@ -100,7 +100,8 @@ final class AgentWaveTask
                         new AgentBudgetTracker($worker, persist: false), waveHandoff: $handoff);
                 }
                 app(AgentRunControl::class)->ensureActive($run);
-                if ($context->conversationId !== null && isset($payload['execution_id']) && $result->successful()
+                if ($context->conversationId !== null && ! isset($run->result_json[\App\Agent\AgentProgressiveOrders::STATE])
+                    && isset($payload['execution_id']) && $result->successful()
                     && ! isset($result->body['_api_tool_pending'])
                     && ! in_array($result->stopReason, ['mcp_confirmation_required', 'mcp_input_required', 'mcp_task_accepted'], true)) {
                     try {

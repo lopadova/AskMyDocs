@@ -139,6 +139,15 @@
 .kb-browse-document p, .kb-browse-document li { font-size: 15px; line-height: 1.8; }
 .kb-browse-document table { width: 100%; border-collapse: collapse; margin: 20px 0; }
 .kb-browse-document th, .kb-browse-document td { padding: 10px 12px; border-bottom: 1px solid var(--hairline); text-align: left; }
+.kb-project-manual { gap: 24px; }
+.kb-project-manual h2 { margin: 0 0 12px; font-size: 17px; }
+.kb-project-manual h3 { margin: 0 0 4px; font-size: 14px; }
+.kb-project-manual nav ul { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
+.kb-project-manual a, .kb-project-manual-link { color: var(--fg-1); text-decoration: underline; text-underline-offset: 3px; }
+.kb-project-manual-link { width: fit-content; padding: 6px 0; }
+.kb-project-manual-entry { padding: 10px 0; border-top: 1px solid var(--hairline); }
+.kb-project-manual-passage { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-project-manual .kb-project-manual-source { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; color: var(--fg-3); font-size: 12px; }
 .editorial-auth { display: grid; grid-template-columns: 1fr 1fr; min-height: 100dvh; background: var(--bg-0); color: var(--fg-1); font-family: var(--font-sans); }
 .editorial-auth-story { position: relative; min-height: 100%; overflow: hidden; background: #101318; color: #f2eee6; }
 .editorial-auth-story picture, .editorial-auth-story img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 65% center; }

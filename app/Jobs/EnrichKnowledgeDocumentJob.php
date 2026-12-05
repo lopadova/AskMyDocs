@@ -37,6 +37,9 @@ final class EnrichKnowledgeDocumentJob implements ShouldQueue
             if (! $doc) return;
             $run = $enrichment->process($doc);
             if ($run?->status === 'pending' && $enrichment->enabled($doc)) self::dispatch($doc->id, $this->tenantId);
+            if (in_array($run?->status, ['complete', 'partial'], true)) {
+                CompileProjectManualJob::schedule($doc->tenant_id, $doc->project_key);
+            }
         } finally { $tenants->set($previous); }
     }
 }

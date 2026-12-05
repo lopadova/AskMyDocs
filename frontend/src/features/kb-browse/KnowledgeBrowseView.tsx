@@ -13,6 +13,7 @@ import { extractFrontmatterPills } from '../admin/kb/PreviewTab';
 import type { KbTreeMode, KbTreeNode } from '../admin/admin.api';
 import { chatApi, type CitationDocument } from '../chat/chat.api';
 import { kbBrowseApi } from './kb-browse.api';
+import { ProjectManualPage } from './ProjectManualPage';
 
 /**
  * Browse KB — read-only knowledge-base explorer for EVERY authenticated
@@ -49,11 +50,12 @@ export function KnowledgeBrowseView(): ReactNode {
     // A citation chip in the Sessions thread deep-links here with the
     // document it cited, so the reader lands on that document rather than
     // on an empty pane and a tree to hunt through.
-    const search = useSearch({ strict: false }) as { doc?: number };
+    const search = useSearch({ strict: false }) as { doc?: number; project?: string };
     const deepLinkedDocumentId =
         typeof search.doc === 'number' && Number.isFinite(search.doc) ? search.doc : null;
 
-    const [project, setProject] = useState<string>('');
+    const [selectedProject, setProject] = useState<string | null>(null);
+    const project = selectedProject ?? (search.project && projects.includes(search.project) ? search.project : '');
     const [mode, setMode] = useState<KbTreeMode>('all');
     const [ingestedFrom, setIngestedFrom] = useState('');
     const [ingestedTo, setIngestedTo] = useState('');
@@ -81,6 +83,16 @@ export function KnowledgeBrowseView(): ReactNode {
     // An explicit click always wins over the URL: once the reader touches
     // the tree at all, the deep link has served its purpose.
     const documentId = deepLinkConsumed ? selected?.documentId ?? null : deepLinkedDocumentId;
+
+    const manualQuery = useQuery({
+        queryKey: ['kb-project-manual', currentTeam, project],
+        queryFn: () => kbBrowseApi.manual(project),
+        enabled: project !== '' && project !== '*',
+        retry: false,
+        refetchInterval: (query) => query.state.data?.status === 'updating' ? 10000 : false,
+    });
+    const manualOpen = project !== '' && project !== '*' && documentId === null && !entityExplorerOpen
+        && (manualQuery.isLoading || manualQuery.isError || !!manualQuery.data);
 
     const docQuery = useQuery<CitationDocument>({
         queryKey: ['kb-browse-document', documentId],
@@ -116,10 +128,18 @@ export function KnowledgeBrowseView(): ReactNode {
         moveFocus.current = false;
         if (showTreeOnMobile) treeRef.current?.querySelector<HTMLInputElement>('input')?.focus();
         else detailRef.current?.focus();
-    }, [documentId, showTreeOnMobile, entityExplorerOpen]);
+    }, [documentId, showTreeOnMobile, entityExplorerOpen, manualOpen, project]);
+
+    function openSource(id: number) {
+        setDeepLinkConsumed(true);
+        setEntityExplorerOpen(false);
+        setShowTreeOnMobile(false);
+        moveFocus.current = true;
+        setSelected({ path: '', documentId: id });
+    }
 
     return (
-        <div data-testid="kb-browse-view" className="kb-browse-layout" data-document-open={(documentId !== null || entityExplorerOpen) && !showTreeOnMobile ? 'true' : 'false'}>
+        <div data-testid="kb-browse-view" className="kb-browse-layout" data-document-open={(documentId !== null || entityExplorerOpen || manualOpen) && !showTreeOnMobile ? 'true' : 'false'}>
             <div className="kb-browse-tree" ref={treeRef}>
                 <div className="kb-browse-scope">
                     <label className="kb-browse-scope-label" htmlFor="kb-browse-project">
@@ -131,6 +151,10 @@ export function KnowledgeBrowseView(): ReactNode {
                         onValueChange={(value) => {
                             setProject(value);
                             setSelected(null);
+                            setDeepLinkConsumed(true);
+                            setEntityExplorerOpen(false);
+                            setShowTreeOnMobile(false);
+                            moveFocus.current = value !== '';
                         }}
                     >
                         <SelectOption value="">{translateInterface("All projects")}</SelectOption>
@@ -142,6 +166,20 @@ export function KnowledgeBrowseView(): ReactNode {
                     </SelectField>
                 </div>
 
+                {manualQuery.data && (
+                    <a className="kb-project-manual-link" href={`?project=${encodeURIComponent(project)}`} aria-current={manualOpen ? 'page' : undefined}
+                        onClick={(event) => {
+                            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                            event.preventDefault();
+                            moveFocus.current = true;
+                            setDeepLinkConsumed(true);
+                            setSelected(null);
+                            setEntityExplorerOpen(false);
+                            setShowTreeOnMobile(false);
+                        }}>
+                        {translateInterface('Project manual')}
+                    </a>
+                )}
                 <Button variant="secondary" disabled={!project} onClick={() => { setEntityExplorerOpen(true); setShowTreeOnMobile(false); moveFocus.current = true; }}>{translateInterface('Explore knowledge entities')}</Button>
                 <TreeView
                     data={treeQuery.data}
@@ -177,8 +215,11 @@ export function KnowledgeBrowseView(): ReactNode {
 
             <div className="kb-browse-detail" ref={detailRef} tabIndex={-1} aria-label={translateInterface('Document details')} data-testid="kb-browse-detail" data-state={docState}>
                 <Button variant="quiet" className="kb-mobile-back" leadingIcon={<Icon.Chevron size={16} style={{ transform: 'rotate(180deg)' }} />} onClick={() => { moveFocus.current = true; setShowTreeOnMobile(true); }}>{translateInterface('Browse documents')}</Button>
-                <div hidden={documentId !== null && !entityExplorerOpen}><KnowledgeEntitiesPanel key={currentTeam + ':' + project} project={project} onOpenSource={id => { setDeepLinkConsumed(true); setEntityExplorerOpen(false); setShowTreeOnMobile(false); moveFocus.current = true; setSelected({ path: '', documentId: id }); }} /></div>
-                {docState === 'idle' && (
+                <div hidden={(documentId !== null || manualOpen) && !entityExplorerOpen}><KnowledgeEntitiesPanel key={currentTeam + ':' + project} project={project} onOpenSource={openSource} /></div>
+                {manualOpen && (
+                    <ProjectManualPage project={project} manual={manualQuery.data} loading={manualQuery.isLoading} failed={manualQuery.isError} onOpenSource={openSource} />
+                )}
+                {docState === 'idle' && !manualOpen && !entityExplorerOpen && (
                     <p className="kb-browse-hint" data-testid="kb-browse-detail-idle">
                         {translateInterface("Select a document to read it.")}</p>
                 )}

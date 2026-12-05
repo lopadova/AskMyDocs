@@ -46,7 +46,7 @@ class MessageController extends Controller
         'tool', 'tool_kind', 'tool_display_name', 'mcp_server_name',
         'mcp_tool_name', 'mcp_debug', 'kb_debug', 'action_id', 'error_code',
         'tasks', 'research_flow_id', 'task_status',
-        'findings', 'validation', 'purpose', 'result_count', 'result_kind', 'execution_id', 'research_run_id',
+        'findings', 'validation', 'purpose', 'result_count', 'result_kind', 'execution_id', 'research_run_id', 'order_lookup',
     ];
 
     public function index(
@@ -87,10 +87,13 @@ class MessageController extends Controller
                 ->orderBy('sequence')
                 ->get()
                 ->groupBy('agent_run_id')
-                ->map(fn (Collection $events): array => $events
-                    ->map(fn (AgentRunEvent $event): array => $this->agentActivityEvent($event, $agentEvents))
-                    ->values()
-                    ->all());
+                ->map(function (Collection $events) use ($agentEvents): array {
+                    $latestOrders = $events->last(fn (AgentRunEvent $event): bool => isset($event->payload_json['data']['order_executions']));
+
+                    return $events->reject(fn (AgentRunEvent $event): bool => $event->type === \App\Agent\AgentProgressiveOrders::EVENT && $event !== $latestOrders)
+                        ->map(fn (AgentRunEvent $event): array => $this->agentActivityEvent($event, $agentEvents))
+                        ->values()->all();
+                });
 
         $messages->each(function (Message $message) use ($activityByRun, $toolReferences, $unanswered): void {
             if ($message->role === 'user' && ($message->metadata['origin'] ?? null) === 'pact'
@@ -112,7 +115,7 @@ class MessageController extends Controller
             $message->makeHidden('agent_run_id');
         });
 
-        return response()->json($messages);
+        return response()->json($messages)->header('Cache-Control', 'private, no-store');
     }
 
     /** @return array<string,mixed> */

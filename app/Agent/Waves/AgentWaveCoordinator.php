@@ -8,9 +8,11 @@ use App\Agent\AgentEventPublisher;
 use App\Agent\AgentExecutionContext;
 use App\Agent\AgentLoopOutcome;
 use App\Agent\AgentPostResearchResolution;
+use App\Agent\AgentProgressiveOrders;
 use App\Agent\AgentResearchProgress;
 use App\Agent\AgentRunControl;
 use App\Agent\AgentRunDeadline;
+use App\Agent\AgentTwoCallSearch;
 use App\Agent\Budget\AgentBudgetTracker;
 use App\Agent\Capabilities\AgentCapabilitySnapshot;
 use App\Agent\Debug\RunDiagnostics;
@@ -54,6 +56,7 @@ final class AgentWaveCoordinator
         $results = (array) data_get($run->result_json, 'action_results', []);
         $budget = new AgentBudgetTracker($run);
         $sessionEvidence = $run->usesSessionEvidence();
+        $orders = isset($run->result_json[AgentProgressiveOrders::STATE]) ? app(AgentProgressiveOrders::class) : null;
         if (data_get($run->result_json, 'wave_dispatching', false)
             && $this->recoverOpenWave($run, $evidence, $completed, $results, $budget)) {
             return new AgentLoopOutcome('waiting_api_tool', $evidence, $completed, 'api_tool_pending');
@@ -105,16 +108,34 @@ final class AgentWaveCoordinator
                 $results['current_selection'] = $results['selected_row'] = $selected;
             }
             $this->checkpoint($run, $evidence, $completed, $results);
+            $orderPlan = $orders?->plan($run, $tools, $completed);
+            if ($orders !== null && $orderPlan === null) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, AgentProgressiveOrders::STATE);
+            }
+            if (isset($run->result_json['initial_plan']['two_call_kind'])
+                && app(AgentTwoCallSearch::class)->afterWave($run, $context, $evidence, $completed)) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, AgentTwoCallSearch::STATE);
+            }
+            $waveCount = count($run->result_json['waves'] ?? []);
+            if ($orders === null && $waveCount > 0) app(AgentTwoCallSearch::class)->beginFallback($run, 'ordinary_research_required');
+            $fallbackSeconds = AgentTwoCallSearch::fallbackSeconds($run);
+            $answerReserve = (float) config('agent.finalization.provider_reserve_seconds', 10) + 3;
+            if ($fallbackSeconds !== null && ($waveCount >= 2 || $fallbackSeconds < $answerReserve)) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, 'bounded_research_finished');
+            }
             $depths = $sessionEvidence ? $this->executionDepths($run) : [];
             $readPlan = $sessionEvidence ? $this->documentGapPlan($run, $tools, $evidence, $completed) : null;
-            $initialPlan = $readPlan ?? (data_get($run->result_json, 'initial_plan.status') === 'pending'
+            $initialPlan = $orderPlan ?? $readPlan ?? (data_get($run->result_json, 'initial_plan.status') === 'pending'
                 ? $this->diagnostics->measure($run, 'planner.initial_plan', fn () => app(\App\Agent\Planning\AgentInitialPlanning::class)
                     ->consume($run, $context, $tools, $snapshot, $evidence), ['operation' => 'validate_combined_plan']) : null);
             $minimumWaveSeconds = min((float) config('agent.waves.timeout_seconds', 45),
                 max(1, (float) config('agent.waves.minimum_dispatch_seconds', 5)));
-            $planningSeconds = $sessionEvidence ? (float) config('agent.synthesis.request_timeout_seconds', 60)
+            $planningSeconds = $orderPlan !== null ? 0 : ($sessionEvidence ? (float) config('agent.synthesis.request_timeout_seconds', 60)
                 : ($initialPlan !== null ? 0 : max((float) config('agent.planner.time_reserve_seconds', 30),
-                    (int) ($budget->snapshot()['last_planning_ms'] ?? 0) / 1000));
+                    (int) ($budget->snapshot()['last_planning_ms'] ?? 0) / 1000)));
+            if ($fallbackSeconds !== null) {
+                $planningSeconds = min($planningSeconds, max(1, $fallbackSeconds - $answerReserve));
+            }
             // A useful observation must not be abandoned merely because the
             // planning estimate exceeds the remaining collection allowance.
             // Bound the actual requests (including correction) instead, still
@@ -179,6 +200,10 @@ final class AgentWaveCoordinator
             $run->forceFill(['plan_json' => $plan->jsonSerialize()])->save();
             $this->events->publish($run, 'plan.ready', data: ['decision' => $plan->decision, 'actions' => count($plan->actions)]);
             if (! $plan->shouldCallTools()) return new AgentLoopOutcome($plan->decision, $evidence, $completed);
+            $fallbackSeconds = AgentTwoCallSearch::fallbackSeconds($run);
+            if ($fallbackSeconds !== null && $fallbackSeconds < $answerReserve + 3) {
+                return new AgentLoopOutcome('answer', $evidence, $completed, 'bounded_research_finished');
+            }
 
             // Planning can exceed its estimate. Check again before reserving calls
             // or creating executions, keeping the collected evidence for synthesis.
@@ -282,6 +307,9 @@ final class AgentWaveCoordinator
             foreach ($ready as $id => &$item) {
                 $remote = ! in_array($item['tool']->kind, ['knowledge', 'catalog'], true);
                 $quota = $remote ? intdiv($remaining, $remoteCount) + ($remoteIndex++ < $remaining % $remoteCount ? 1 : 0) : 0;
+                if ($orders !== null) {
+                    $quota = min($quota, 1 + max(0, (int) config('connector-api.defaults.retry_times', 2)));
+                }
                 if ($remote && $quota === 0) {
                     $confirmation = 'physical_hard_limit';
                     $this->skipped($run, $item['action'], $item['tool'], $confirmation, $completed);
@@ -303,9 +331,10 @@ final class AgentWaveCoordinator
                     'arguments' => $item['arguments'], 'physical_quota' => $quota,
                     'wave_id' => $waveId, 'action_id' => $id, 'execution_id' => $item['execution']->id, 'purpose' => $item['action']->purpose];
                 $tasks[$id] = static fn () => app(AgentWaveTask::class)->execute($payload);
-                $this->events->publish($run, 'tool.started', 'tool.started', ['tool' => $item['tool']->displayName],
-                    ['tool' => $item['tool']->name, 'action_id' => $id, 'wave_id' => $waveId,
-                        'execution_id' => $item['execution']->id, 'purpose' => $item['action']->purpose] + AgentResearchProgress::toolDetails($item['tool']));
+                $this->events->publish($run, 'tool.started', $orders === null ? 'tool.started' : null,
+                    $orders === null ? ['tool' => $item['tool']->displayName] : [],
+                    ['action_id' => $id, 'wave_id' => $waveId, 'execution_id' => $item['execution']->id, 'purpose' => $item['action']->purpose]
+                    + ($orders === null ? ['tool' => $item['tool']->name] + AgentResearchProgress::toolDetails($item['tool']) : ['tool_kind' => $item['tool']->kind]));
             }
             unset($item);
             $this->checkpoint($run, $evidence, $completed, $results);
@@ -319,27 +348,15 @@ final class AgentWaveCoordinator
             $this->events->publish($run, 'wave.started', data: $wave);
             $started = microtime(true);
             $waveTimeout = $sessionEvidence ? null : min((float) config('agent.waves.timeout_seconds', 45), $this->researchTimeRemaining($run, $budget));
-            $observations = $this->diagnostics->measure($run, 'wave.execute', function () use ($tasks, $run, $waveTimeout, $sessionEvidence): array {
-                $observations = [];
-                $batches = $sessionEvidence ? array_chunk($tasks, AgentWaveExecutor::concurrency(), true) : [$tasks];
-                foreach ($batches as $batch) {
-                    $this->control->ensureActive($run);
-                    $observations += $this->executor->run($batch, diagnostics: $this->diagnostics->observer($run), timeoutSeconds: $waveTimeout);
-                }
-                return $observations;
-            }, ['operation' => 'parallel_wave', 'concurrency' => AgentWaveExecutor::concurrency()]);
-            $this->control->ensureActive($run);
-            $pending = $interactions = [];
-            $registered = [];
-            foreach (array_keys((array) data_get($run->fresh()->result_json, 'pending_api_tools', [])) as $toolRunId) {
-                $toolRun = \App\ApiTools\Models\ApiToolRun::query()->forTenant($run->tenant_id)->find($toolRunId);
-                if ($toolRun !== null) $registered[data_get($toolRun->continuation, 'execution_id')] = $toolRunId;
+            if ($fallbackSeconds !== null) $waveTimeout = min($waveTimeout ?? INF, $fallbackSeconds - $answerReserve);
+            if ($orders !== null) {
+                $waveTimeout = app(AgentRunDeadline::class)->remaining($run);
             }
-            foreach ($ready as $id => $item) {
-                $observation = $observations[$id] ?? new ResearchFailure('wave_result_missing');
-                if (isset($registered[$item['execution']->id])) {
-                    $observation = new AgentToolActionResult(['_api_tool_pending' => $registered[$item['execution']->id]], 0, false);
-                }
+            $pending = $interactions = $adopted = [];
+            $adopt = function (string $id, mixed $observation) use ($run, $ready, $started, $waveId, $budget, $orders,
+                &$adopted, &$pending, &$evidence, &$completed, &$results, &$interactions, &$confirmation): void {
+                $item = $ready[$id];
+                $adopted[$id] = true;
                 if (! $observation instanceof AgentToolActionResult) {
                     // A dead process may have sent its request already: charge its
                     // reserved allowance conservatively instead of permitting overspend.
@@ -348,55 +365,85 @@ final class AgentWaveCoordinator
                 }
                 if (is_string($observation->body['_api_tool_pending'] ?? null)) {
                     $pending[] = [$observation->body['_api_tool_pending'], $item];
-                    continue;
+                    return;
                 }
                 DB::transaction(function () use ($run, $item, $id, $observation, $started, $waveId, $budget,
-                    &$evidence, &$completed, &$results, &$interactions, &$confirmation): void {
-                // Serialize result adoption with cancellation/queue failure. A child
-                // returning after terminal cleanup cannot resurrect its execution.
-                $locked = AgentRun::query()->forTenant($run->tenant_id)->whereKey($run->id)->lockForUpdate()->firstOrFail();
-                $this->control->ensureActive($locked);
-                $execution = $locked->toolExecutions()->whereKey($item['execution']->id)->firstOrFail();
-                if ($execution->status !== 'running') return;
-                $tool = $item['tool'];
-                $body = $this->masker->maskArray($observation->body) ?? [];
-                $execution->forceFill([
-                    'status' => $observation->successful() ? 'completed' : 'failed',
-                    'result_meta_json' => [...(array) $execution->result_meta_json, 'result' => $body, 'complete' => $observation->complete, 'stop_reason' => $observation->stopReason, 'stats' => $observation->stats],
-                    'error_code' => $observation->successful() ? null : ($observation->stopReason ?? 'tool_error'),
-                    'physical_request_count' => $observation->physicalRequests,
-                    'latency_ms' => (int) ($observation->stats['wave_latency_ms'] ?? round((microtime(true) - $started) * 1000)), 'completed_at' => now(),
-                ])->save();
-                $before = $evidence->byteSize();
-                if ($tool->name === 'read_knowledge_context') $evidence->import(['documents' => $body['documents'] ?? []]);
-                if ($tool->kind === 'knowledge') {
-                    $evidence->import(['documents' => $body['documents'] ?? [], 'document_coordinates' => $body['document_coordinates'] ?? []]);
-                    $budget->recordKnowledgeSearchResult($evidence->byteSize() > $before);
-                } else {
-                    $evidence->addToolResult($tool, $item['arguments'], $observation->body, $execution->id, $item['argument_bindings']);
-                }
-                $budget->recordResult($observation->physicalRequests, max(0, $evidence->byteSize() - $before), $observation->successful());
-                if (! $observation->complete) $evidence->addWarning($observation->stopReason ?? 'incomplete', $tool->name);
-                $completed[] = ['id' => $id, 'execution_id' => $execution->id, 'tool' => $tool->name, 'kind' => $tool->kind,
-                    'purpose' => $item['action']->purpose, 'status' => $observation->successful() ? 'completed' : 'failed',
-                    'result' => $body, 'arguments_hash' => $this->signature($item['arguments']),
-                    ...$observation->successful() ? [] : ['failure' => $tool->kind === 'knowledge' && $observation->stopReason === 'retrieval_profile_required'
-                        ? ['code' => 'retrieval_profile_required', 'http_status' => null, 'retryable' => false]
-                        : AgentToolFailure::summarize($observation->body, $tool->inputSchema)]];
-                $results[$id] = $body;
-                $this->events->publish($run, $observation->successful() ? 'tool.completed' : 'tool.failed',
-                    $observation->successful() ? 'tool.completed' : 'tool.failed', ['tool' => $tool->displayName],
-                    ['tool' => $tool->name, 'action_id' => $id, 'wave_id' => $waveId,
-                        'execution_id' => $execution->id, 'physical_requests' => $observation->physicalRequests,
+                    &$evidence, &$completed, &$results, &$interactions, &$confirmation, $orders): void {
+                    // Serialize result adoption with cancellation/queue failure. A child
+                    // returning after terminal cleanup cannot resurrect its execution.
+                    $locked = AgentRun::query()->forTenant($run->tenant_id)->whereKey($run->id)->lockForUpdate()->firstOrFail();
+                    $this->control->ensureActive($locked);
+                    $execution = $locked->toolExecutions()->whereKey($item['execution']->id)->firstOrFail();
+                    if ($execution->status !== 'running') return;
+                    $tool = $item['tool'];
+                    $body = $this->masker->maskArray($observation->body) ?? [];
+                    $execution->forceFill([
+                        'status' => $observation->successful() ? 'completed' : 'failed',
+                        'result_meta_json' => [...(array) $execution->result_meta_json, 'result' => $body, 'complete' => $observation->complete, 'stop_reason' => $observation->stopReason, 'stats' => $observation->stats],
+                        'error_code' => $observation->successful() ? null : ($observation->stopReason ?? 'tool_error'),
+                        'physical_request_count' => $observation->physicalRequests,
+                        'latency_ms' => (int) ($observation->stats['wave_latency_ms'] ?? round((microtime(true) - $started) * 1000)), 'completed_at' => now(),
+                    ])->save();
+                    $before = $evidence->byteSize();
+                    if ($tool->name === 'read_knowledge_context') $evidence->import(['documents' => $body['documents'] ?? []]);
+                    if ($tool->kind === 'knowledge') {
+                        $evidence->import(['documents' => $body['documents'] ?? [], 'document_coordinates' => $body['document_coordinates'] ?? []]);
+                        $budget->recordKnowledgeSearchResult($evidence->byteSize() > $before);
+                    } else {
+                        $evidence->addToolResult($tool, $item['arguments'], $observation->body, $execution->id, $item['argument_bindings']);
+                    }
+                    $budget->recordResult($observation->physicalRequests, max(0, $evidence->byteSize() - $before), $observation->successful());
+                    if (! $observation->complete) $evidence->addWarning($observation->stopReason ?? 'incomplete', $tool->name);
+                    $completed[] = ['id' => $id, 'execution_id' => $execution->id, 'tool' => $tool->name, 'kind' => $tool->kind,
+                        'purpose' => $item['action']->purpose, 'status' => $observation->successful() ? 'completed' : 'failed',
+                        'result' => $body, 'arguments_hash' => $this->signature($item['arguments']),
+                        ...$observation->successful() ? [] : ['failure' => $tool->kind === 'knowledge' && $observation->stopReason === 'retrieval_profile_required'
+                            ? ['code' => 'retrieval_profile_required', 'http_status' => null, 'retryable' => false]
+                            : AgentToolFailure::summarize($observation->body, $tool->inputSchema)]];
+                    $results[$id] = $body;
+                    $type = $observation->successful() ? 'tool.completed' : 'tool.failed';
+                    $details = $orders !== null ? ['tool_kind' => $tool->kind] : [
+                        'tool' => $tool->name,
                         ...$observation->successful() ? AgentResearchProgress::resultDetails($tool, $observation->body) : [],
-                    ] + AgentResearchProgress::toolDetails($tool));
-                if ($observation->stopReason === 'physical_hard_limit') $confirmation = 'physical_hard_limit';
-                if (in_array($observation->stopReason, ['mcp_confirmation_required', 'mcp_input_required', 'mcp_task_accepted'], true)) {
-                    $interactions[] = ['reason' => $observation->stopReason, 'interaction' => $observation->stats['mcp'] ?? []];
-                }
-                $this->saveBarriers($run, $interactions, $confirmation);
-                $this->checkpoint($run, $evidence, $completed, $results);
+                        ...AgentResearchProgress::toolDetails($tool),
+                    ];
+                    $this->events->publish($run, $type, $orders === null ? $type : null,
+                        $orders === null ? ['tool' => $tool->displayName] : [], [
+                            'action_id' => $id, 'wave_id' => $waveId, 'execution_id' => $execution->id,
+                            'physical_requests' => $observation->physicalRequests, ...$details,
+                        ]);
+                    if ($observation->stopReason === 'physical_hard_limit') $confirmation = 'physical_hard_limit';
+                    if (in_array($observation->stopReason, ['mcp_confirmation_required', 'mcp_input_required', 'mcp_task_accepted'], true)) {
+                        $interactions[] = ['reason' => $observation->stopReason, 'interaction' => $observation->stats['mcp'] ?? []];
+                    }
+                    $this->saveBarriers($run, $interactions, $confirmation);
+                    $this->checkpoint($run, $evidence, $completed, $results);
+                    $orders?->publishObservation($run, $execution->id, $completed);
                 });
+            };
+            $observations = $this->diagnostics->measure($run, 'wave.execute', function () use ($tasks, $run, $waveTimeout, $sessionEvidence, $orders, $adopt): array {
+                $observations = [];
+                $batches = $sessionEvidence && $orders === null ? array_chunk($tasks, AgentWaveExecutor::concurrency(), true) : [$tasks];
+                foreach ($batches as $batch) {
+                    $this->control->ensureActive($run);
+                    $observations += $this->executor->run($batch, diagnostics: $this->diagnostics->observer($run), timeoutSeconds: $waveTimeout,
+                        onResult: $orders === null ? null : $adopt);
+                }
+                return $observations;
+            }, ['operation' => 'parallel_wave', 'concurrency' => AgentWaveExecutor::concurrency()]);
+            $this->control->ensureActive($run);
+            $registered = [];
+            foreach (array_keys((array) data_get($run->fresh()->result_json, 'pending_api_tools', [])) as $toolRunId) {
+                $toolRun = \App\ApiTools\Models\ApiToolRun::query()->forTenant($run->tenant_id)->find($toolRunId);
+                if ($toolRun !== null) $registered[data_get($toolRun->continuation, 'execution_id')] = $toolRunId;
+            }
+            foreach ($ready as $id => $item) {
+                if (isset($adopted[$id])) continue;
+                $observation = $observations[$id] ?? new ResearchFailure('wave_result_missing');
+                if (isset($registered[$item['execution']->id])) {
+                    $observation = new AgentToolActionResult(['_api_tool_pending' => $registered[$item['execution']->id]], 0, false);
+                }
+                $adopt($id, $observation);
             }
             $this->checkpoint($run, $evidence, $completed, $results);
             $wave['status'] = $pending === [] ? 'completed' : 'waiting';
@@ -423,12 +470,16 @@ final class AgentWaveCoordinator
             }
             // No async child remains. Close registration without enqueueing this
             // currently executing parent, then assess the complete wave synchronously.
-            $run->refresh();
-            $run->forceFill(['result_json' => [...(array) $run->result_json, 'wave_dispatching' => false]])->save();
-            $this->events->publish($run, 'wave.completed', data: $wave);
+            DB::transaction(function () use ($run, $wave): void {
+                $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($run->id);
+                $this->control->ensureActive($locked);
+                $locked->update(['result_json' => [...(array) $locked->result_json, 'wave_dispatching' => false]]);
+                $this->events->publish($locked, 'wave.completed', data: $wave);
+                $run->refresh();
+            });
             if ($interactions !== []) return $this->awaitInteractions($run, $evidence, $completed);
             if ($confirmation !== null) return $this->awaitBudget($run, $evidence, $completed, $confirmation);
-            if ($sessionEvidence && app(AgentRunDeadline::class)->activeRemaining($context) !== null
+            if ($orders === null && $sessionEvidence && $fallbackSeconds === null && app(AgentRunDeadline::class)->activeRemaining($context) !== null
                 && config('queue.connections.'.config('queue.default').'.driver') !== 'sync') {
                 DB::transaction(function () use ($run): void {
                     $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($run->id);
@@ -586,19 +637,28 @@ final class AgentWaveCoordinator
                 $owned[] = data_get($tool->continuation, 'execution_id');
             }
         }
-        DB::transaction(function () use ($run, $owned, $budget, $results, &$completed, &$evidence): void {
-        foreach ($run->toolExecutions()->where('status', 'running')->get() as $execution) {
-            if (in_array($execution->id, $owned, true)) continue;
-            $meta = (array) $execution->result_meta_json;
-            $execution->forceFill(['status' => 'failed', 'error_code' => 'wave_interrupted', 'completed_at' => now()])->save();
-            $completed[] = ['id' => $meta['action_id'] ?? 'interrupted_'.$execution->id, 'execution_id' => $execution->id,
-                'tool' => $execution->tool_name, 'kind' => $execution->tool_kind, 'status' => 'failed', 'error_code' => 'wave_interrupted',
-                'arguments_hash' => $meta['arguments_hash'] ?? null,
-                'failure' => ['code' => 'wave_interrupted', 'retryable' => false]];
-            $budget->recordResult((int) ($meta['physical_quota'] ?? 0), 0, false);
-            $evidence->addWarning('wave_interrupted', $execution->tool_name);
-        }
-        $this->checkpoint($run, $evidence, $completed, $results);
+        DB::transaction(function () use ($run, $pending, $owned, $budget, $results, &$completed, $evidence): void {
+            $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($run->id);
+            $this->control->ensureActive($locked);
+            foreach ($locked->toolExecutions()->where('status', 'running')->get() as $execution) {
+                if (in_array($execution->id, $owned, true)) continue;
+                $meta = (array) $execution->result_meta_json;
+                $quota = (int) ($meta['physical_quota'] ?? 0);
+                $execution->forceFill(['status' => 'failed', 'error_code' => 'wave_interrupted',
+                    'physical_request_count' => $quota, 'completed_at' => now()])->save();
+                $completed[] = ['id' => $meta['action_id'] ?? 'interrupted_'.$execution->id, 'execution_id' => $execution->id,
+                    'tool' => $execution->tool_name, 'kind' => $execution->tool_kind, 'status' => 'failed', 'error_code' => 'wave_interrupted',
+                    'arguments_hash' => $meta['arguments_hash'] ?? null,
+                    'failure' => ['code' => 'wave_interrupted', 'retryable' => false]];
+                $budget->recordResult($quota, 0, false);
+                $evidence->addWarning('wave_interrupted', $execution->tool_name);
+            }
+            $this->checkpoint($run, $evidence, $completed, $results);
+            if ($pending === []) {
+                $run->refresh();
+                $run->forceFill(['status' => AgentRun::STATUS_RUNNING,
+                    'result_json' => [...(array) $run->result_json, 'wave_dispatching' => false]])->save();
+            }
         });
         if ($pending !== []) {
             DB::transaction(function () use ($pending, $run): void {
@@ -607,9 +667,6 @@ final class AgentWaveCoordinator
             });
             return true;
         }
-        $run->refresh();
-        $run->forceFill(['status' => AgentRun::STATUS_RUNNING,
-            'result_json' => [...(array) $run->result_json, 'wave_dispatching' => false]])->save();
         return false;
     }
 

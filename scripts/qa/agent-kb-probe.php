@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /** Local, source-backed probes through the real chat pipeline; private cases stay outside Git. */
-$options = getopt('', ['cases:', 'output:', 'round:', 'only:', 'reopen:', 'answer-model:', 'repair-model:', 'interpretation-model:', 'help']);
+$options = getopt('', ['cases:', 'output:', 'round:', 'only:', 'reopen:', 'answer-model:', 'repair-model:', 'interpretation-model:', 'manual-tokens:', 'help']);
 if (isset($options['help']) || ! isset($options['cases'], $options['output'], $options['round'])) {
-    echo "Usage: php scripts/qa/agent-kb-probe.php --cases=/private/cases.json --output=/private/results --round=baseline [--only=case-id] [--reopen=baseline] [--interpretation-model=provider/model] [--answer-model=provider/model] [--repair-model=provider/model]\n";
+    echo "Usage: php scripts/qa/agent-kb-probe.php --cases=/private/cases.json --output=/private/results --round=baseline [--only=case-id] [--reopen=baseline] [--interpretation-model=provider/model] [--answer-model=provider/model] [--repair-model=provider/model] [--manual-tokens=0|8000|16000|32000]\n";
     exit(isset($options['help']) ? 0 : 1);
 }
 $cases = json_decode(file_get_contents($options['cases']), true, flags: JSON_THROW_ON_ERROR);
@@ -45,6 +45,24 @@ if ($modelOverrides !== []) {
 app(App\Support\TenantContext::class)->set($cases['tenant_id']);
 app(Padosoft\AskMyDocsConnectorBase\Support\TenantContext::class)->set($cases['tenant_id']);
 $user = App\Models\User::findOrFail($cases['actor_id']);
+$manualTokens = null;
+if (isset($options['manual-tokens'])) {
+    if (! in_array($options['manual-tokens'], ['0', '8000', '16000', '32000'], true)) {
+        throw new InvalidArgumentException('Use one of the recorded project manual budgets.');
+    }
+    if (! App\Services\Kb\ProjectManual\ProjectManual::canRead($user, $cases['project_key'])) {
+        throw new RuntimeException('The probe actor cannot read this project.');
+    }
+    $manualTokens = (int) $options['manual-tokens'];
+    config(['project-manual.tokens' => $manualTokens,
+        'project-manual.projects' => $manualTokens === 0 ? [] : [$cases['tenant_id'] => [$cases['project_key']]]]);
+    if ($manualTokens > 0) {
+        $compiler = app(App\Services\Kb\ProjectManual\ProjectManualCompiler::class);
+        while ($compiler->compile($cases['tenant_id'], $cases['project_key'], 25)) {
+            // Finish backfill before measuring the chat path.
+        }
+    }
+}
 $revision = new Symfony\Component\Process\Process(['git', 'rev-parse', 'HEAD'], dirname(__DIR__, 2));
 $revision->setTimeout(5)->run();
 $codeRevision = $revision->isSuccessful() ? trim($revision->getOutput()) : null;
@@ -56,11 +74,29 @@ $only = isset($options['only']) ? explode(',', $options['only']) : null;
 $masker = app(App\Services\Widget\WidgetPiiMasker::class);
 $providerReplies = [];
 $fatalProviderError = null;
+$cachePair = null;
+if ($manualTokens !== null) {
+    Illuminate\Support\Facades\Http::globalRequestMiddleware(function (\Psr\Http\Message\RequestInterface $request) use (&$cachePair) {
+        if ($cachePair === null || $request->getUri()->getHost() !== 'openrouter.ai'
+            || ! str_ends_with($request->getUri()->getPath(), '/chat/completions')) {
+            return $request;
+        }
+        $body = json_decode((string) $request->getBody(), true);
+        if (($body['messages'][0]['role'] ?? null) !== 'system' || ! is_string($body['messages'][0]['content'] ?? null)) {
+            return $request;
+        }
+        $body['messages'][0]['content'] = "Benchmark cache label {$cachePair}.\n".$body['messages'][0]['content'];
+        return $request->withoutHeader('Content-Length')->withBody(\GuzzleHttp\Psr7\Utils::streamFor(json_encode($body, JSON_THROW_ON_ERROR)));
+    });
+}
 $app['events']->listen(Illuminate\Http\Client\Events\ResponseReceived::class, function ($event) use (&$providerReplies, &$fatalProviderError): void {
-    if (parse_url($event->request->url(), PHP_URL_HOST) === 'openrouter.ai') {
+    if (parse_url($event->request->url(), PHP_URL_HOST) === 'openrouter.ai' && $event->request->method() === 'POST') {
         $data = $event->response->json();
         if (is_array($data)) {
             $providerReplies[] = array_filter(['model' => $data['model'] ?? null, 'http_status' => $event->response->status(),
+                'usage' => is_array($data['usage'] ?? null) ? array_intersect_key($data['usage'], array_flip([
+                    'cost', 'prompt_tokens', 'completion_tokens', 'prompt_tokens_details',
+                ])) : null,
                 'choices' => $data['choices'] ?? null, 'answers' => $data['answers'] ?? null,
                 'error' => is_array($data['error'] ?? null) ? array_intersect_key($data['error'], array_flip(['code', 'message'])) : null], fn ($value) => $value !== null);
             if (in_array((int) data_get($data, 'error.code'), [401, 402], true)) {
@@ -146,10 +182,12 @@ foreach ($cases['cases'] as $case) {
     $context->activate();
     $providerReplies = [];
     $fatalProviderError = null;
+    $cachePair = $manualTokens === null ? null : substr(hash('sha256', $output.'|'.$id.'|'.preg_replace('/-(?:cold|warm)$/', '', $round)), 0, 20);
     $started = microtime(true);
     echo json_encode(['case' => $id, 'round' => $round, 'started' => $context->runId, 'conversation_id' => $conversation->id]).PHP_EOL;
     $turn = app(App\Agent\AgentChatTurnStarter::class)->start($context, $conversation, $user, $case['question'],
         ['question' => $case['question'], 'depth' => $case['depth'] ?? 3,
+            ...$manualTokens === null ? [] : ['session_evidence' => true],
             'filters' => $case['filters'] ?? [],
             'live_sources' => $case['live_sources'] ?? ['api' => [], 'mcp' => []]],
         ['qa_case' => $id, 'qa_round' => $round], inline: true);
@@ -157,6 +195,9 @@ foreach ($cases['cases'] as $case) {
     $message = App\Models\Message::query()->where('agent_run_id', $run->id)->first();
     $report = ['case' => $id, 'round' => $round, 'code_revision' => $codeRevision, 'working_tree_sha256' => $workingTreeHash,
         'question' => $case['question'], 'expected' => $case['expected'],
+        'project_manual_tokens' => $manualTokens,
+        'project' => $cases['project_key'],
+        'cache_pair' => $cachePair,
         'answer_model_override' => app(App\Agent\AgentAnswerModel::class)->synthesis($context),
         'repair_model_override' => app(App\Agent\AgentAnswerModel::class)->synthesis($context, true),
         'presentation_model_override' => app(App\Agent\AgentAnswerModel::class)->presentation($context),

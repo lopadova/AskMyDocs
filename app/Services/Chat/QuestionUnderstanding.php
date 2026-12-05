@@ -34,6 +34,7 @@ final readonly class QuestionUnderstanding
         public bool $requiresComposition = false,
         public string $followUpTarget = 'sources',
         public ?array $deliverable = null,
+        public array $manualSelection = [],
     ) {}
 
     /** @return list<string> */
@@ -193,6 +194,7 @@ final readonly class QuestionUnderstanding
             ...$this->memoryDecisions === [] ? [] : ['memory_decisions' => $this->memoryDecisions],
             ...$this->memoryResolution === [] ? [] : ['memory_resolution' => $this->memoryResolution],
             ...$this->failureDetails === [] ? [] : ['failure_details' => $this->failureDetails],
+            ...$this->manualSelection === [] ? [] : ['project_manual_selection' => $this->manualSelection],
             ...$this->requiresComposition ? ['requires_composition' => true] : [],
             ...$target !== 'sources' ? ['follow_up_target' => $target] : []];
     }
@@ -205,7 +207,7 @@ final readonly class QuestionUnderstanding
         return new self($this->language, $this->intent, array_values(array_merge(...array_map(fn ($sub) => $sub['kb_queries'] ?? [], $subquestions))),
             $this->mentions, $mode !== QuestionContextMode::NewRequest, $this->available, $this->focus, $subquestions,
             $this->resolvedReferences, $this->transition, $this->needsClarification, $this->clarification, $this->failureReason,
-            $this->action, $mode, $research, $resolution['fact_ids'] === [] ? $this->initialPlan : null, $this->memoryDecisions, $resolution, $this->failureDetails, $this->requiresComposition, $this->followUpTarget, $this->deliverable);
+            $this->action, $mode, $research, $resolution['fact_ids'] === [] ? $this->initialPlan : null, $this->memoryDecisions, $resolution, $this->failureDetails, $this->requiresComposition, $this->followUpTarget, $this->deliverable, $this->manualSelection);
     }
 
     /** Each branch owns an objective and search seeds, never the combined parent intent. */
@@ -247,6 +249,7 @@ final readonly class QuestionUnderstanding
             is_array($data['memory_resolution'] ?? null) ? $data['memory_resolution'] : [],
             is_array($data['failure_details'] ?? null) ? $data['failure_details'] : [], ($data['requires_composition'] ?? false) === true,
             in_array($data['follow_up_target'] ?? null, self::FOLLOW_UP_TARGETS, true) ? $data['follow_up_target'] : 'sources',
-            AnswerDeliverable::parse($data['deliverable'] ?? null));
+            AnswerDeliverable::parse($data['deliverable'] ?? null),
+            is_array($data['project_manual_selection'] ?? null) ? $data['project_manual_selection'] : []);
     }
 }

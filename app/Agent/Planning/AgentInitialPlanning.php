@@ -22,7 +22,12 @@ final readonly class AgentInitialPlanning
             return null;
         }
         $depth = max(1, min(5, (int) data_get($run->input_json, 'depth', config('agent.depth.default', 3))));
-        return $this->planner->initialPlanningContract($context, $tools, $snapshot, $depth, $run->usesSessionEvidence());
+        $contract = $this->planner->initialPlanningContract($context, $tools, $snapshot, $depth, $run->usesSessionEvidence());
+        if (app(\App\Agent\AgentTwoCallSearch::class)->enabled($run)) {
+            $contract['two_call_search'] = true;
+        }
+
+        return $contract;
     }
 
     public function consume(AgentRun $run, AgentExecutionContext $context, array $tools, AgentCapabilitySnapshot $snapshot, AgentEvidenceEnvelope $evidence): ?AgentPlan

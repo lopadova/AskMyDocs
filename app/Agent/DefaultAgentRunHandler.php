@@ -139,6 +139,12 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
                     $consoleContinuation => app(AgentContextGenerator::class)->generate($run, $context, $turnContext),
                     default => $this->loop->run($run, $context, $turnContext),
                 };
+                if ($outcome->answer !== null) {
+                    $saved = $this->finalize($run, AgentRun::STATUS_COMPLETED, $outcome, $outcome->answer);
+                    $diagnostics->end($run, $executionSpan, $saved ? 'completed' : $run->fresh()->status,
+                        ['operation' => $outcome->stopReason]);
+                    return;
+                }
                 $researchReturned = $researchPhase === 'ready';
                 if ($outcome->decision === 'request_research' && ! $run->usesConcurrentSession()) {
                     $outcome = $diagnostics->measure($run, 'session.research',
@@ -311,6 +317,9 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
             }
             $state = (array) $locked->result_json;
             unset($state['post_research_resolution']);
+            if (($answer->grounding['route'] ?? null) === AgentTwoCallSearch::STATE) {
+                $state[AgentTwoCallSearch::STATE] = ['status' => 'verified', 'inference_requests' => 2];
+            }
             $locked->forceFill([
                 'status' => $status,
                 'result_json' => array_merge($state, [

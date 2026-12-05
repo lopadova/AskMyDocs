@@ -49,11 +49,31 @@ final readonly class AgentSessionAgent
     public function compose(AgentRun $run, AgentExecutionContext $context, AgentLoopOutcome $sources, ?string $turnContext,
         bool $collected = false): AgentSessionAnswer
     {
+        if (isset($run->result_json[AgentProgressiveOrders::STATE])) {
+            return app(AgentProgressiveOrders::class)->answer($run, $sources);
+        }
+
+        $fallback = AgentTwoCallSearch::fallbackSeconds($run);
+        $required = (float) config('agent.finalization.provider_reserve_seconds', 10) + 2;
+        if ($fallback !== null && $fallback < $required) {
+            return $this->deadlineAnswer($run, $context, $sources);
+        }
         try {
             $answer = $this->answers->synthesize(trim((string) data_get($run->input_json, 'question')), $context, $sources, $turnContext,
                 $run->result_json['question_understanding'] ?? null, durableRunId: $run->run_id,
                 recoverCollectedEvidence: $collected || ($sources->stopReason === 'context_answer_attempt' && $sources->evidence->hasEvidence()));
+        } catch (\DomainException $exception) {
+            if ($fallback === null || ! in_array($exception->getMessage(), [
+                'agent_provider_deadline_exhausted', 'agent_stage_deadline_exhausted', 'ai_request_deadline_exhausted',
+            ], true)) {
+                throw $exception;
+            }
+
+            return $this->deadlineAnswer($run, $context, $sources);
         } catch (AgentDraftUnavailable $exception) {
+            if ($fallback !== null && AgentTwoCallSearch::fallbackSeconds($run) < $required) {
+                return $this->deadlineAnswer($run, $context, $sources);
+            }
             if (! $run->isConsoleContext() || ($run->result_json['phase'] ?? null) !== 'context') {
                 app(AgentRunControl::class)->ensureActive($run);
             }
@@ -65,6 +85,18 @@ final readonly class AgentSessionAgent
         }
 
         return new AgentSessionAnswer($answer, $sources);
+    }
+
+    private function deadlineAnswer(AgentRun $run, AgentExecutionContext $context, AgentLoopOutcome $sources): AgentSessionAnswer
+    {
+        app(AgentRunControl::class)->ensureActive($run);
+        $safe = app(AgentEvidenceFactory::class)->empty();
+        $safe->import(app(AgentEvidenceAccess::class)->current($run, $context, $sources->evidence->jsonSerialize()));
+        $answer = app(CollectedEvidenceAnswer::class)->present((string) data_get($run->input_json, 'question'),
+            QuestionUnderstanding::fromArray($run->result_json['question_understanding'] ?? []), $safe->jsonSerialize(),
+            $context->locale, 'research_time_limit');
+
+        return new AgentSessionAnswer($answer, new AgentLoopOutcome('partial', $safe, $sources->completedActions, 'research_time_limit'));
     }
 
     public function needsResearch(AgentRun $run, AgentLoopOutcome $sources, AgentAnswer $answer): bool

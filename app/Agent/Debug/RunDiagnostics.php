@@ -173,6 +173,7 @@ final class RunDiagnostics
             'waves_enabled' => (bool) config('agent.waves.enabled', true),
             'combined_initial_planning' => (bool) config('agent.waves.combined_initial_planning', true),
             'combined_post_research_answer' => (bool) config('agent.waves.combined_post_research_answer', false),
+            'two_call_search' => (bool) config('agent.two_call_search.enabled', false),
             'batch_kb_source_reads' => (bool) config('agent.waves.batch_kb_source_reads', false),
             'wave_concurrency' => config('agent.waves.concurrency', 10),
             'wave_process_concurrency' => \App\Agent\Waves\AgentWaveExecutor::concurrency(),
