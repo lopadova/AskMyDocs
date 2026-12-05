@@ -86,3 +86,13 @@ it('keeps deployment diagnostics visible without a writable store and exposes on
     expect(deploy.getByText(/Pianifica un deploy con colonne vettoriali/)).toBeVisible();
     expect(changeRuntimeSetting).not.toHaveBeenCalled();
 });
+
+it('provides the operating guide with concrete restore and deployment steps without opening the assistant', async () => {
+    mount('it');
+    const guide = within(await screen.findByRole('region', { name: 'Come funzionano queste impostazioni' }));
+    expect(guide.queryByText('Salva, importa o torna al valore precedente')).toBeNull();
+    fireEvent.click(guide.getByRole('button', { name: 'Leggi la guida operativa' }));
+    expect(guide.getByRole('heading', { name: 'Salva, importa o torna al valore precedente' })).toBeVisible();
+    expect(guide.getByText(/Importa nel DB copia il valore di ambiente/)).toBeVisible();
+    expect(guide.getByRole('heading', { name: 'Verifica le impostazioni del deploy' })).toBeVisible();
+});

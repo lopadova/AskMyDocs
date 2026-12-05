@@ -7,6 +7,7 @@ import { TeamSwitcher } from './TeamSwitcher';
 import { Tooltip } from './Tooltip';
 import { UserMenu } from './UserMenu';
 import { LanguagePicker } from './LanguagePicker';
+import { PlatformAssistantButton } from '../../features/platform-assistant/PlatformAssistant';
 import { NotificationBell } from '../../features/notifications/NotificationBell';
 import { useAuthStore } from '../../lib/auth-store';
 import { useUiTranslation } from '../../lib/ui-locale';
@@ -41,6 +42,7 @@ export function Topbar({ team, teams, onTeamChange, theme, setTheme, crumbs = []
         <div className="app-topbar-actions">
             {team && canCheckHealth && <Link className="app-service-link" to="/app/$teamHash/admin" params={{ teamHash: team.hash }} title={t('Service status')}><Icon.Activity size={15} /><span>{t('Service status')}</span></Link>}
             <div className="app-topbar-tools" aria-label={t('Workspace tools')}>
+                <PlatformAssistantButton compact />
                 <LanguagePicker />
                 {team !== null && <NotificationBell />}
                 <Tooltip label={t(theme === 'dark' ? "Light mode" : "Dark mode")}><Button variant="quiet" size="sm" iconOnly className="app-topbar-icon-button" aria-label={t('Toggle theme')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Icon.Sun size={15} /> : <Icon.Moon size={15} />}</Button></Tooltip>

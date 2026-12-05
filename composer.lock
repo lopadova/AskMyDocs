@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "49ead7c3715ce6324093d7eac4357427",
+    "content-hash": "aeae0970c6140f77f1016087a01d2402",
     "packages": [
         {
             "name": "agents-full-duplex/laravel-realtime-agent",
@@ -5473,6 +5473,35 @@
                 "source": "https://github.com/padosoft/eval-harness/tree/v1.6.0"
             },
             "time": "2026-08-24T21:53:56+00:00"
+        },
+        {
+            "name": "padosoft/laravel-agent-sidebar",
+            "version": "0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/padosoft/laravel-agent-sidebar.git",
+                "reference": "90a46e8d0fcc3f0a45ed3357e1406134d8a41413"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/padosoft/laravel-agent-sidebar/zipball/90a46e8d0fcc3f0a45ed3357e1406134d8a41413",
+                "reference": "90a46e8d0fcc3f0a45ed3357e1406134d8a41413"
+            },
+            "require": {
+                "laravel/ai": "^0.11",
+                "laravel/framework": "^12.62 || ^13.15",
+                "php": "^8.3"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Padosoft\\AgentSidebar\\": "src/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Persistent, application-scoped sidebar conversations and read-only tools for Laravel AI."
         },
         {
             "name": "padosoft/laravel-ai-act-compliance",

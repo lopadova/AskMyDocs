@@ -84,3 +84,17 @@ I metadati di origine sono acquisiti durante il caricamento della configurazione
 - PHPUnit copre il permesso globale, i selettori arbitrari, le tre operazioni di scrittura rifiutate per ogni chiave diagnostica, l’assenza di aggiornamenti e audit e i valori sintetici esclusi dal payload. I test di regressione coprono gli override scrivibili, le credenziali e le precedenze tenant.
 - Una singola istanza PostgreSQL temporanea ha verificato, con configurazione compilata e variabili sintetiche rimosse dal processo lettore, larghezze pgvector diverse nelle due colonne e un dizionario GIN diverso dalla configurazione corrente.
 - Vitest e TypeScript verificano i componenti. Chromium apre la route autenticata del bundle di produzione tramite API sintetiche e traffico esterno bloccato. Il collaudo usa 1280 e 390 pixel, IT/EN, tema chiaro e scuro, RTL forzato e interazioni con tastiera, mouse e tocco. Gli screenshot locali sono in `storage/app/runtime-deployment-preview`.
+
+## Guida operativa e assistente di pagina
+
+In **Impostazioni runtime della piattaforma**, apri **Leggi la guida operativa** per seguire i passaggi su valore effettivo e provenienza, salvataggio, ripristino, rotazione delle chiavi, ricerca e deploy. **Chiedi all’assistente della pagina** apre la sidebar. Le domande suggerite compilano il campo. Premi **Invia la domanda** per avviare il turno. I collegamenti nelle risposte portano alle sezioni della guida.
+
+L’assistente è disponibile anche in **Organizzazioni** e **Super amministratori**, per gli operatori con `platform.admin`. Cambiando pagina, la conversazione conserva la cronologia e usa il contesto della nuova pagina per la prossima domanda. **Nuova conversazione con l’assistente** consente di cancellare la cronologia con conferma.
+
+Le istruzioni in italiano e inglese provengono da `resources/assistant/platform-guides.json`. La pagina usa lo stesso materiale che il server consegna all’assistente. Sono guide di consultazione, senza strumenti per leggere dati di clienti, campi compilati o credenziali, o per cambiare impostazioni. Il pacchetto salva i turni cifrati per operatore nel perimetro di piattaforma e ricontrolla l’autorizzazione durante il turno.
+
+### Installazione e limite della compatibilità
+
+Composer blocca `padosoft/laravel-agent-sidebar` su 0.2.0 e installa il sorgente pubblicato. L’hook applicativo adatta i turni web senza strumenti all’SDK Laravel AI 0.11 già in uso in AskMyDocs. La compatibilità copre questa guida di consultazione. Le funzioni opzionali del pacchetto, incluse memoria, MCP e PACT, richiedono un SDK e un’autorizzazione dedicati. Il provider usa il default runtime della piattaforma, con eventuale selezione specifica da configurazione della sidebar.
+
+Le due migrazioni del pacchetto sono caricate dal service provider e fanno parte del normale `php artisan migrate`. Il collaudo di questo intervento usa database temporanei e provider simulati. I test PHP attraversano il gateway SDK con un trasporto simulato. Il collaudo Chromium apre la SPA compilata, segue le fonti della guida e verifica il cambio di pagina e il recupero della conversazione con API sintetiche.

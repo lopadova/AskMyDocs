@@ -23,6 +23,7 @@ import { ProjectsList } from '../features/admin/projects/ProjectsList';
 import { TeamsList } from '../features/admin/teams/TeamsList';
 import { TenantControlView } from '../features/system-admin/tenants/TenantControlView';
 import { SuperAdminsView } from '../features/system-admin/super-admins/SuperAdminsView';
+import { PlatformAssistantLayout } from '../features/platform-assistant/PlatformAssistant';
 import { RuntimeSettingsView } from '../features/system-admin/runtime-settings/RuntimeSettingsView';
 import { NoTenantAssignedView } from '../features/tenant/NoTenantAssignedView';
 import { CompanyOnboardingView } from '../features/tenant/CompanyOnboardingView';
@@ -246,7 +247,7 @@ const resetRoute = createRoute({
 function AppLayout() {
     return (
         <RequireAuth>
-            <Outlet />
+            <PlatformAssistantLayout><Outlet /></PlatformAssistantLayout>
         </RequireAuth>
     );
 }

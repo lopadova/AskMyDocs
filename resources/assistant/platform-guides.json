@@ -1,0 +1,172 @@
+{
+  "runtime-settings": {
+    "it": {
+      "label": "Impostazioni runtime della piattaforma",
+      "intro": "Usa questa pagina per scegliere i valori condivisi di chat e Knowledge Base, gestire le chiavi dei provider e verificare i parametri che richiedono un deploy.",
+      "sections": [
+        {
+          "id": "effective-value",
+          "title": "Scopri quale valore viene applicato",
+          "paragraphs": [
+            "Parti da Effettivo. Leggi il badge accanto al valore. Override nel database indica un valore salvato qui, Ambiente indica una variabile del deploy e Valore predefinito di configurazione indica il valore fornito dall’app. Origine non verificata significa che la configurazione disponibile non consente di distinguere ambiente e default.",
+            "La scelta di un provider per un’organizzazione ha precedenza sul default della chat di piattaforma. Un modello scelto per l’organizzazione, il progetto o la singola richiesta può avere precedenza sul modello predefinito del provider."
+          ]
+        },
+        {
+          "id": "change-and-restore",
+          "title": "Salva, importa o torna al valore precedente",
+          "paragraphs": [
+            "Per scegliere un nuovo valore, modifica il campo e premi Salva. Dopo la conferma, controlla Effettivo e il badge Override nel database. Il valore viene usato nelle richieste e nei job successivi.",
+            "Importa nel DB copia il valore di ambiente disponibile in un override. Se esiste già un override, ti verrà chiesto di confermare la sostituzione. Torna al valore di ambiente o Rimuovi l’override elimina la scelta salvata e riapplica il fallback indicato.",
+            "Se un altro operatore ha cambiato l’impostazione, il pannello aggiorna il valore. Ricontrolla cosa è effettivo prima di salvare di nuovo."
+          ]
+        },
+        {
+          "id": "credentials",
+          "title": "Aggiorna o ripristina una chiave API",
+          "paragraphs": [
+            "Controlla lo stato e l’origine della chiave nella scheda del provider. Per ruotarla, inserisci la nuova chiave nel campo Chiave API e salva. Il campo si svuota e la chiave viene conservata cifrata.",
+            "Per annullare una rotazione salvata qui, usa l’azione di ripristino e conferma. Se il deploy fornisce una chiave di ambiente, quella chiave torna attiva. Usa il campo del provider per le credenziali e tienile fuori dalla conversazione."
+          ]
+        },
+        {
+          "id": "knowledge-base",
+          "title": "Regola ingestione, embedding e ricerca",
+          "paragraphs": [
+            "Ingestione e indicizzazione controlla la sovrapposizione fra segmenti Markdown per documenti nuovi o modificati. I documenti già indicizzati mantengono i segmenti esistenti.",
+            "Cache degli embedding controlla il riuso dei vettori e la loro durata. Recupero e ordinamento controlla quanti segmenti principali richiede la chat, la soglia di similarità e il riordino dei candidati. Cambia una voce per volta e confronta le stesse domande."
+          ]
+        },
+        {
+          "id": "managed-deploy",
+          "title": "Verifica le impostazioni del deploy",
+          "paragraphs": [
+            "Gestite dal deploy è una scheda in sola lettura. Confronta il modello di embedding, le dimensioni richieste al provider, le dimensioni attese e le colonne vettoriali installate. Anche a parità di dimensioni, un cambio di modello può richiedere il ricalcolo dei vettori.",
+            "Il disco è l’alias logico delle fonti. I prefissi configurati e gli alias personalizzati vengono nascosti. Il dizionario full-text configurato e quello dell’indice PostgreSQL sono mostrati separatamente. Apri le informazioni sulla voce per vedere come coordinare deploy, migrazione o ricostruzione dell’indice."
+          ]
+        }
+      ],
+      "prompts": [
+        "Come faccio a sapere quale valore è in uso?",
+        "Qual è la differenza tra Salva, Importa nel DB e Rimuovi l’override?",
+        "Cosa devo controllare prima di cambiare il modello di embedding?"
+      ]
+    },
+    "en": {
+      "label": "Platform runtime settings",
+      "intro": "Use this page to set shared defaults for chat and the Knowledge Base, manage provider credentials, and check settings that require a deployment.",
+      "sections": [
+        {
+          "id": "effective-value",
+          "title": "Find the value being used",
+          "paragraphs": [
+            "Start with Effective. Read the source badge beside it. Database override means the value was saved here, Environment means a deployment variable supplied it, and Configuration default means the application supplied it. Configuration source unverified means the available configuration cannot establish whether the environment or the default supplied it.",
+            "An organisation’s choice of provider takes precedence over the platform chat default. A model selected for the organisation, project, or individual request may take precedence over a provider’s default model."
+          ]
+        },
+        {
+          "id": "change-and-restore",
+          "title": "Save, import, or restore a value",
+          "paragraphs": [
+            "To choose a new value, edit the field and select Save. After confirmation, check Effective and the Database override badge. The new value applies to subsequent requests and jobs.",
+            "Import into database copies an available environment value into an override. If an override exists, confirm its replacement. Return to environment value or Remove override deletes the saved choice and applies the fallback shown on the field.",
+            "If another operator changed the setting, the page refreshes its value. Check the effective setting again before retrying."
+          ]
+        },
+        {
+          "id": "credentials",
+          "title": "Rotate or restore an API key",
+          "paragraphs": [
+            "Check the key’s status and source in its provider card. To rotate it, enter the new credential in the API key field and save. The field clears and the credential is stored encrypted.",
+            "To reverse a rotation saved here, use the restore action and confirm. If the deployment supplies an environment key, that key becomes active again. Use the provider’s credential field and keep credentials out of the conversation."
+          ]
+        },
+        {
+          "id": "knowledge-base",
+          "title": "Tune ingestion, embeddings, and retrieval",
+          "paragraphs": [
+            "Ingestion and indexing controls Markdown chunk overlap for new or changed documents. Previously indexed documents keep their existing chunks.",
+            "Embedding cache controls vector reuse and retention. Retrieval and ranking controls the number of primary chunks requested by chat, the similarity threshold, and candidate reranking. Change one value at a time and compare the same questions."
+          ]
+        },
+        {
+          "id": "managed-deploy",
+          "title": "Review deployment-managed settings",
+          "paragraphs": [
+            "Managed by deployment is read-only. Compare the embedding model, dimensions requested from the provider, expected dimensions, and installed vector columns. A model change can require regenerating vectors even when dimensions match.",
+            "The source disk is a logical alias. Configured prefixes and custom aliases are hidden. The configured full-text dictionary and the dictionary in the PostgreSQL index are shown separately. Open a setting’s help to see what the deployment, migration, or index rebuild involves."
+          ]
+        }
+      ],
+      "prompts": [
+        "How do I tell which value is being used?",
+        "What is the difference between saving, importing, and removing an override?",
+        "What should I check before changing the embedding model?"
+      ]
+    }
+  },
+  "tenants": {
+    "it": {
+      "label": "Organizzazioni",
+      "intro": "Questa è la pagina di amministrazione delle organizzazioni della piattaforma.",
+      "sections": [
+        {
+          "id": "tenant-lifecycle",
+          "title": "Orientati fra organizzazioni e accessi",
+          "paragraphs": [
+            "Cerca un’organizzazione e apri il suo dettaglio per verificare stato e accessi. Quando cambi uno stato, leggi l’anteprima del ciclo di vita prima di confermare.",
+            "Le appartenenze alle organizzazioni e il ruolo di amministrazione della piattaforma hanno funzioni distinte. Per consultare il registro degli amministratori globali, apri Super amministratori."
+          ]
+        }
+      ],
+      "prompts": ["Dove verifico lo stato di un’organizzazione?", "Come si distinguono accesso a un’organizzazione e amministrazione della piattaforma?"]
+    },
+    "en": {
+      "label": "Tenants",
+      "intro": "This page administers the platform’s organisations.",
+      "sections": [
+        {
+          "id": "tenant-lifecycle",
+          "title": "Find an organisation and review access",
+          "paragraphs": [
+            "Find an organisation and open its details to check its status and access. When changing a status, review the lifecycle preview before confirming.",
+            "Organisation memberships and platform administration serve different purposes. Open Super Admins to review the global administrator roster."
+          ]
+        }
+      ],
+      "prompts": ["Where can I check an organisation’s status?", "How does organisation access relate to platform administration?"]
+    }
+  },
+  "super-admins": {
+    "it": {
+      "label": "Super amministratori",
+      "intro": "Questa pagina mostra il registro degli amministratori e le organizzazioni a cui sono associati.",
+      "sections": [
+        {
+          "id": "admin-roster",
+          "title": "Leggi il registro e verifica le associazioni",
+          "paragraphs": [
+            "Usa ricerca e filtri per trovare un account. Apri il suo dettaglio per consultare le associazioni alle organizzazioni.",
+            "L’indicazione di amministratore di sistema identifica il perimetro di piattaforma. Le associazioni a un’organizzazione sono elencate a parte. Il registro è di consultazione."
+          ]
+        }
+      ],
+      "prompts": ["Come leggo il registro dei super amministratori?", "Dove vedo le organizzazioni associate a un account?"]
+    },
+    "en": {
+      "label": "Super Admins",
+      "intro": "This page lists administrators and their organisation associations.",
+      "sections": [
+        {
+          "id": "admin-roster",
+          "title": "Read the roster and review associations",
+          "paragraphs": [
+            "Use search and filters to find an account. Open its details to review organisation associations.",
+            "The system administrator indicator identifies platform access. Organisation associations are listed separately. The roster is for reference."
+          ]
+        }
+      ],
+      "prompts": ["How do I read the Super Admins roster?", "Where do I see the organisations associated with an account?"]
+    }
+  }
+}
