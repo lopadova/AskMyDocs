@@ -2,7 +2,7 @@ import { api } from '../../lib/api';
 import type { KbTreeMode, KbTreeResponse } from '../admin/admin.api';
 
 export interface ProjectManual {
-    status: 'ready' | 'updating' | 'empty';
+    status: 'ready' | 'updating' | 'empty' | 'not_enabled';
     updated_at: string | null;
     can_refresh?: boolean;
     needs_refresh?: boolean;

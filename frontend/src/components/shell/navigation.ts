@@ -18,7 +18,7 @@ export const NAV_HUBS: NavHub[] = [
     { id: 'knowledge', area: 'admin', label: 'Knowledge', description: 'A place for everything your team knows.', icon: 'Book', artwork: 'archive', topics: [
         { label: 'Documents', items: ['kb', 'collections'] },
         { label: 'Quality', items: ['insights', 'kb-insights', 'content-gaps'] },
-        { label: 'Wiki', items: ['wiki-explorer', 'wiki-health', 'wiki-indices'] },
+        { label: 'Wiki', items: ['project-manual', 'wiki-explorer', 'wiki-health', 'wiki-indices'] },
         { label: 'Settings', items: ['synonyms', 'retrieval-profiles', 'analysis-settings', 'autowiki-settings', 'source-acl'] },
     ] },
     { id: 'integrations', area: 'admin', label: 'Integrations', description: 'Connect sources and follow their synchronisation.', icon: 'Link', artwork: 'connections', topics: [{ label: 'Integrations', items: ['connectors', 'api-connectors', 'api-tools', 'ingestion'] }] },
@@ -42,6 +42,7 @@ export const NAV_DESCRIPTIONS: Partial<Record<SidebarSection, string>> = {
     'ai-usage': 'Review tokens, costs and models used by your tenant.',
     kb: 'Read, organise, and maintain your source documents.', collections: 'Group documents around a topic or a shared purpose.',
     insights: 'Find documents to improve, classify, or promote.', 'kb-insights': 'Review suggestions after a document changes.', 'content-gaps': 'Turn unanswered questions into useful knowledge.',
+    'project-manual': 'Create or update a project handbook from indexed documents.',
     'wiki-explorer': 'Explore pages and their connections.', 'wiki-health': 'Find broken links, isolated pages, and missing indices.', 'wiki-indices': 'View and rebuild the map of your wiki.',
     synonyms: 'Connect specialist terms and their everyday equivalents.', 'retrieval-profiles': 'Define the vocabulary and context of your organisation.',
     'analysis-settings': 'Choose which changes receive deeper analysis.', 'autowiki-settings': 'Choose how the wiki is compiled for each project.', 'source-acl': 'Review access inherited from connected sources.',

@@ -35,10 +35,10 @@ final class CompileProjectManualJob implements ShouldQueue, ShouldBeUniqueUntilP
 
     public static function schedule(string $tenant, string $project, ?int $delaySeconds = null): bool
     {
-        if (! ProjectManual::enabled($tenant, $project)) {
-            return false;
-        }
         try {
+            if (! ProjectManual::enabled($tenant, $project)) {
+                return false;
+            }
             self::dispatch($tenant, $project)->delay($delaySeconds ?? (int) config('project-manual.debounce_seconds', 30))->afterCommit();
             return true;
         } catch (Throwable $exception) {

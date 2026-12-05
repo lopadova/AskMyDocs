@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\KbProjectManualController;
 use App\Jobs\CompileProjectManualJob;
 use App\Models\AgentRun;
 use App\Models\Conversation;
+use App\Models\KbAnalysisSetting;
 use App\Models\KbProjectManualDocument;
 use App\Models\KnowledgeDocument;
 use App\Models\KnowledgeDocumentAcl;
@@ -98,8 +99,10 @@ final class ProjectManualTest extends TestCase
     public function test_an_admin_can_queue_creation_or_refresh_from_already_indexed_sources(): void
     {
         Queue::fake();
+        config(['project-manual.projects' => []]);
         $this->seed(RbacSeeder::class);
         $actor = $this->actor();
+        KbAnalysisSetting::create(['tenant_id' => 'acme', 'project_key' => 'operations', 'enabled' => false]);
         $doc = $this->document('Old intake procedure', 'Record the request before assignment.', imported: now()->subMonth());
         $foreign = $this->document('Foreign', 'Never compile another tenant.', 'external');
         $url = '/api/kb/projects/operations/wiki/home';
@@ -107,15 +110,19 @@ final class ProjectManualTest extends TestCase
         Route::get('/api/kb/projects/{project}/wiki/home', KbProjectManualController::class);
         Route::post('/api/admin/kb/projects/{project}/wiki/home/refresh', [KbProjectManualController::class, 'refresh']);
 
-        $this->actingAs($actor)->getJson($url)->assertOk()->assertJsonPath('can_refresh', false)
-            ->assertJsonMissingPath('needs_refresh');
+        $this->actingAs($actor)->getJson($url)->assertNotFound();
         $this->postJson($refresh)->assertForbidden();
         Queue::assertNothingPushed();
 
         $actor->assignRole('admin');
-        $this->getJson($url)->assertOk()->assertJsonPath('can_refresh', true)->assertJsonPath('needs_refresh', true);
+        $this->getJson($url)->assertOk()->assertJsonPath('status', 'not_enabled')
+            ->assertJsonPath('can_refresh', true)->assertJsonPath('needs_refresh', true);
         $this->postJson('/api/admin/kb/projects/other/wiki/home/refresh')->assertNotFound();
         $this->postJson($refresh)->assertAccepted()->assertJsonPath('status', 'queued');
+        $this->assertDatabaseHas('kb_analysis_settings', [
+            'tenant_id' => 'acme', 'project_key' => 'operations', 'enabled' => false, 'project_manual_enabled' => true,
+        ]);
+        $this->assertDatabaseMissing('kb_analysis_settings', ['tenant_id' => 'external', 'project_key' => 'operations']);
         Queue::assertPushed(CompileProjectManualJob::class, fn ($job) => $job->tenant === 'acme'
             && $job->project === 'operations' && $job->delay === 0);
 
