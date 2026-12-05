@@ -1,11 +1,15 @@
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
+import './card.css';
 
-function Card({ className, ...props }: React.ComponentProps<'div'>) {
+function Card({ className, variant, ...props }: React.ComponentProps<'div'> & {
+    variant?: 'settings';
+}) {
     return (
         <div
             data-slot="card"
+            data-variant={variant}
             className={cn(
                 'bg-card text-card-foreground flex flex-col gap-6 rounded-xl border border-border py-6 shadow-sm',
                 className,
@@ -38,6 +42,10 @@ function CardTitle({ className, ...props }: React.ComponentProps<'div'>) {
     );
 }
 
+function CardIcon(props: React.ComponentProps<'span'>) {
+    return <span data-slot="card-icon" aria-hidden="true" {...props} />;
+}
+
 function CardDescription({ className, ...props }: React.ComponentProps<'div'>) {
     return (
         <div
@@ -67,10 +75,13 @@ function CardContent({ className, ...props }: React.ComponentProps<'div'>) {
     );
 }
 
-function CardFooter({ className, ...props }: React.ComponentProps<'div'>) {
+function CardFooter({ className, align, ...props }: React.ComponentProps<'div'> & {
+    align?: 'end' | 'spread';
+}) {
     return (
         <div
             data-slot="card-footer"
+            data-align={align}
             className={cn('flex items-center px-6 [.border-t]:pt-6', className)}
             {...props}
         />
@@ -82,6 +93,7 @@ export {
     CardHeader,
     CardFooter,
     CardTitle,
+    CardIcon,
     CardAction,
     CardDescription,
     CardContent,

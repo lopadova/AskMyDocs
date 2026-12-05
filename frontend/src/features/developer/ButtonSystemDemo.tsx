@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icons';
 import { Alert, AlertDescription, AlertIcon, AlertTitle } from '../../components/ui/alert';
+import { CardsAndFormsFoundations } from './CardsAndFormsFoundations';
 
 const hierarchy = [
     { variant: 'primary' as const, label: 'Primary action', note: 'One per action group' },
@@ -32,6 +33,8 @@ export function ButtonSystemDemo(): ReactNode {
                     </Button>
                 </div>
             </header>
+
+            <CardsAndFormsFoundations />
 
             <section className="button-demo-section" aria-labelledby="chrome-title">
                 <DemoHeading

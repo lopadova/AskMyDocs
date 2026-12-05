@@ -54,7 +54,7 @@
     font: inherit;
 }
 .platform-assistant textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.platform-assistant-actions, .runtime-guide-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.platform-assistant-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .platform-assistant-confirm { border: 1px solid var(--panel-border-strong); border-radius: 0.5rem; min-inline-size: 0; }
 .platform-assistant-confirm button + button { margin-inline-start: 0.5rem; }
 .platform-assistant-footer p[role="alert"] { color: var(--err); }
