@@ -33,15 +33,17 @@ final class CompileProjectManualJob implements ShouldQueue, ShouldBeUniqueUntilP
         $this->onQueue(config('kb.autowiki.queue', 'default'));
     }
 
-    public static function schedule(string $tenant, string $project): void
+    public static function schedule(string $tenant, string $project, ?int $delaySeconds = null): bool
     {
         if (! ProjectManual::enabled($tenant, $project)) {
-            return;
+            return false;
         }
         try {
-            self::dispatch($tenant, $project)->delay((int) config('project-manual.debounce_seconds', 30))->afterCommit();
+            self::dispatch($tenant, $project)->delay($delaySeconds ?? (int) config('project-manual.debounce_seconds', 30))->afterCommit();
+            return true;
         } catch (Throwable $exception) {
             Log::warning('Project manual compilation could not be queued.', ['tenant_id' => $tenant, 'project_key' => $project, 'error' => $exception::class]);
+            return false;
         }
     }
 

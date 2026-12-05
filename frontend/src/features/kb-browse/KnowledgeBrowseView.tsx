@@ -2,7 +2,7 @@ import { KnowledgeEntitiesPanel } from '../knowledge/KnowledgeEntitiesPanel';
 import { SelectField, SelectOption } from '@/components/ui/select-field';
 import { useUiTranslation } from "../../lib/ui-locale";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
 import { Icon } from '../../components/Icons';
 import { Button } from '../../components/Button';
@@ -84,12 +84,21 @@ export function KnowledgeBrowseView(): ReactNode {
     // the tree at all, the deep link has served its purpose.
     const documentId = deepLinkConsumed ? selected?.documentId ?? null : deepLinkedDocumentId;
 
+    const queryClient = useQueryClient();
+    const refreshManual = useMutation({
+        mutationKey: ['kb-project-manual-refresh', currentTeam, project],
+        mutationFn: ({ project }: { team: string; project: string }) => kbBrowseApi.refreshManual(project),
+        onSuccess: (_, { team, project }) => queryClient.invalidateQueries({ queryKey: ['kb-project-manual', team, project] }),
+    });
+    const localRefresh = refreshManual.variables?.team === currentTeam && refreshManual.variables.project === project;
+    const refreshRequested = localRefresh && refreshManual.data === 'queued';
     const manualQuery = useQuery({
         queryKey: ['kb-project-manual', currentTeam, project],
         queryFn: () => kbBrowseApi.manual(project),
         enabled: project !== '' && project !== '*',
         retry: false,
-        refetchInterval: (query) => query.state.data?.status === 'updating' ? 10000 : false,
+        refetchInterval: (query) => query.state.data?.status === 'updating'
+            || (refreshRequested && query.state.data?.needs_refresh) ? 10000 : false,
     });
     const manualOpen = project !== '' && project !== '*' && documentId === null && !entityExplorerOpen
         && (manualQuery.isLoading || manualQuery.isError || !!manualQuery.data);
@@ -217,7 +226,20 @@ export function KnowledgeBrowseView(): ReactNode {
                 <Button variant="quiet" className="kb-mobile-back" leadingIcon={<Icon.Chevron size={16} style={{ transform: 'rotate(180deg)' }} />} onClick={() => { moveFocus.current = true; setShowTreeOnMobile(true); }}>{translateInterface('Browse documents')}</Button>
                 <div hidden={(documentId !== null || manualOpen) && !entityExplorerOpen}><KnowledgeEntitiesPanel key={currentTeam + ':' + project} project={project} onOpenSource={openSource} /></div>
                 {manualOpen && (
-                    <ProjectManualPage project={project} manual={manualQuery.data} loading={manualQuery.isLoading} failed={manualQuery.isError} onOpenSource={openSource} />
+                    <ProjectManualPage
+                        project={project}
+                        manual={manualQuery.data}
+                        loading={manualQuery.isLoading}
+                        failed={manualQuery.isError}
+                        onOpenSource={openSource}
+                        onRefresh={manualQuery.data?.can_refresh && currentTeam
+                            ? () => refreshManual.mutate({ team: currentTeam, project })
+                            : undefined}
+                        refreshBusy={localRefresh && refreshManual.isPending}
+                        refreshStatus={localRefresh && refreshManual.isError ? 'error'
+                            : refreshRequested ? (manualQuery.data?.needs_refresh === false ? 'finished' : 'queued')
+                            : localRefresh && refreshManual.data === 'current' ? 'current' : undefined}
+                    />
                 )}
                 {docState === 'idle' && !manualOpen && !entityExplorerOpen && (
                     <p className="kb-browse-hint" data-testid="kb-browse-detail-idle">

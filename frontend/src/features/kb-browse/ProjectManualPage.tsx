@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react';
+import { Button } from '../../components/Button';
 import { useUiTranslation } from '../../lib/ui-locale';
 import type { ProjectManual } from './kb-browse.api';
 
@@ -16,9 +17,12 @@ interface Props {
     loading: boolean;
     failed: boolean;
     onOpenSource: (id: number) => void;
+    onRefresh?: () => void;
+    refreshBusy?: boolean;
+    refreshStatus?: 'queued' | 'finished' | 'current' | 'error';
 }
 
-export function ProjectManualPage({ project, manual, loading, failed, onOpenSource }: Props) {
+export function ProjectManualPage({ project, manual, loading, failed, onOpenSource, onRefresh, refreshBusy, refreshStatus }: Props) {
     const { t, locale } = useUiTranslation();
     const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
 
@@ -30,15 +34,31 @@ export function ProjectManualPage({ project, manual, loading, failed, onOpenSour
 
     return (
         <article className="kb-browse-document kb-project-manual" data-testid="project-manual">
-            <header>
-                <h1>{t('Project manual')}</h1>
-                {manual?.updated_at && (
-                    <p className="kb-browse-hint">{t('Updated')} <time dateTime={manual.updated_at}>{date.format(new Date(manual.updated_at))}</time></p>
+            <header className="kb-project-manual-header">
+                <div>
+                    <h1>{t('Project manual')}</h1>
+                    {manual?.updated_at && (
+                        <p className="kb-browse-hint">{t('Updated')} <time dateTime={manual.updated_at}>{date.format(new Date(manual.updated_at))}</time></p>
+                    )}
+                </div>
+                {onRefresh && (
+                    <div className="kb-project-manual-refresh">
+                        <Button variant="secondary" size="sm" onClick={onRefresh} busy={refreshBusy} aria-describedby="project-manual-refresh-help">
+                            {t(manual?.status === 'ready' ? 'Update manual' : 'Create manual')}
+                        </Button>
+                        <span className="kb-browse-hint" id="project-manual-refresh-help">{t('Uses documents already indexed.')}</span>
+                    </div>
                 )}
             </header>
+            {refreshStatus === 'queued' && <p className="kb-browse-hint" role="status">{t('Manual update requested.')}</p>}
+            {refreshStatus === 'finished' && <p className="kb-browse-hint" role="status">{t('Manual update finished.')}</p>}
+            {refreshStatus === 'current' && <p className="kb-browse-hint" role="status">
+                {t(manual?.status === 'empty' ? 'No indexed passages are available for this manual.' : 'The manual is up to date.')}
+            </p>}
+            {refreshStatus === 'error' && <p className="kb-browse-hint" role="alert">{t('Could not queue the manual update. Try again.')}</p>}
             {loading && <p role="status">{t('Loading the project manual…')}</p>}
             {failed && <p role="alert">{t('The manual could not be opened. You can still browse the project documents.')}</p>}
-            {manual?.status === 'updating' && <p role="status">{t('The manual is being prepared. You can browse the documents meanwhile.')}</p>}
+            {manual?.status === 'updating' && !onRefresh && <p role="status">{t('The manual is being prepared. You can browse the documents meanwhile.')}</p>}
             {manual?.status === 'empty' && <p>{t('There are no readable passages in this manual yet.')}</p>}
             {manual?.sections.length ? (
                 <>

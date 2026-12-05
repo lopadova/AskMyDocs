@@ -94,6 +94,34 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('KnowledgeBrowseView', () => {
+    it('creates the manual from existing indexed documents and then offers the update action', async () => {
+        search = { project: 'engineering' };
+        vi.mocked(kbBrowseApi.manual)
+            .mockResolvedValueOnce({ status: 'updating', updated_at: null, can_refresh: true, needs_refresh: true, sections: [] })
+            .mockResolvedValue({ status: 'ready', updated_at: '2026-12-05T10:00:00Z', can_refresh: true, needs_refresh: false, sections: [] });
+        const refresh = vi.spyOn(kbBrowseApi, 'refreshManual').mockResolvedValue('queued');
+        const user = userEvent.setup();
+        renderView(<KnowledgeBrowseView />);
+
+        const create = await screen.findByRole('button', { name: 'Create manual' });
+        expect(create).toHaveAccessibleDescription('Uses documents already indexed.');
+        create.focus();
+        await user.keyboard('{Enter}');
+        expect(refresh).toHaveBeenCalledExactlyOnceWith('engineering');
+        expect(await screen.findByRole('button', { name: 'Update manual' })).toBeEnabled();
+        expect(await screen.findByText('Manual update finished.')).toBeInTheDocument();
+    });
+
+    it('does not offer manual edits to a reader', async () => {
+        search = { project: 'engineering' };
+        vi.mocked(kbBrowseApi.manual).mockResolvedValue({ status: 'ready', updated_at: null, can_refresh: false, sections: [] });
+        renderView(<KnowledgeBrowseView />);
+
+        await screen.findByRole('heading', { name: 'Project manual' });
+        await waitFor(() => expect(kbBrowseApi.manual).toHaveBeenCalledWith('engineering'));
+        expect(screen.queryByRole('button', { name: /create manual|update manual/i })).not.toBeInTheDocument();
+    });
+
     it('opens the project manual first and follows a cited source with the keyboard', async () => {
         vi.mocked(kbBrowseApi.manual).mockResolvedValue({
             status: 'ready',

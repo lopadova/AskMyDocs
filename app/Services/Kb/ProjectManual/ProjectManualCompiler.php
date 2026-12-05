@@ -21,7 +21,24 @@ final readonly class ProjectManualCompiler
     /** Process only out-of-date sources. A bounded job can yield to other projects. */
     public function compile(string $tenant, string $project, int $limit): bool
     {
-        $pending = $this->documents($tenant, $project)
+        $pending = $this->pendingDocuments($tenant, $project)
+            ->orderByDesc('indexed_at')->orderByDesc('id')->limit($limit + 1)->get();
+
+        foreach ($pending->take($limit) as $document) {
+            $this->compileDocument($document);
+        }
+
+        return $pending->count() > $limit;
+    }
+
+    public function needsRefresh(string $tenant, string $project): bool
+    {
+        return $this->pendingDocuments($tenant, $project)->exists();
+    }
+
+    private function pendingDocuments(string $tenant, string $project): Builder
+    {
+        return $this->documents($tenant, $project)
             ->whereNotExists(function ($query) {
                 $query->selectRaw('1')->from('kb_project_manual_documents as manual')
                     ->whereColumn('manual.document_id', 'knowledge_documents.id');
@@ -34,14 +51,7 @@ final readonly class ProjectManualCompiler
                     ->whereColumn('extraction.tenant_id', 'knowledge_documents.tenant_id')
                     ->whereIn('extraction.status', ['complete', 'partial'])
                     ->whereRaw('extraction.id > COALESCE(manual.extraction_id, 0)'));
-            })
-            ->orderByDesc('indexed_at')->orderByDesc('id')->limit($limit + 1)->get();
-
-        foreach ($pending->take($limit) as $document) {
-            $this->compileDocument($document);
-        }
-
-        return $pending->count() > $limit;
+            });
     }
 
     private function documents(string $tenant, string $project): Builder
