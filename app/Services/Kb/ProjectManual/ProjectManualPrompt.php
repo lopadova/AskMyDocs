@@ -67,7 +67,7 @@ PROMPT;
             && count(array_unique($value)) === count($value) ? array_map(fn ($id) => $allowed[$id], $value) : [];
     }
 
-    public static function preserveResearch(array $interpretation, array $aliases, string $question): array
+    public static function preserveResearch(array $interpretation, array $aliases, string $question, bool $importedInvoices = false): array
     {
         if (($interpretation['action'] ?? null) !== 'research' || ($interpretation['context_mode'] ?? null) !== 'new'
             || ($interpretation['references_previous_turn'] ?? true) || ! is_array($interpretation['subquestions'] ?? null)
@@ -79,7 +79,12 @@ PROMPT;
         // user identifiers and give the ordinary route a query if the model
         // treated a covered question as already resolved.
         $transient = array_filter($aliases, fn ($alias) => ! preg_match('/(?<![\pL\pN_-])'.preg_quote($alias, '/').'(?![\pL\pN_-])/iu', $question));
-        if (is_array($interpretation['resolved_references'] ?? null)) {
+        if ($importedInvoices) {
+            // The complete, literal request names a collection and no
+            // individual invoice. Its returned IDs belong only to evidence.
+            $interpretation['resolved_references'] = [];
+            $interpretation['mentions'] = [];
+        } elseif (is_array($interpretation['resolved_references'] ?? null)) {
             $interpretation['resolved_references'] = array_values(array_filter($interpretation['resolved_references'],
                 fn ($reference) => ! in_array($reference, $transient, true)));
         }
@@ -88,7 +93,8 @@ PROMPT;
             if (! is_array($value) || ! is_array($value['identifiers'] ?? null)) {
                 continue;
             }
-            $value['identifiers'] = array_values(array_filter($value['identifiers'], fn ($id) => ! in_array($id, $transient, true)));
+            $value['identifiers'] = $importedInvoices ? []
+                : array_values(array_filter($value['identifiers'], fn ($id) => ! in_array($id, $transient, true)));
             if ($field === 'focus') {
                 $interpretation['focus'] = $value;
             } else {

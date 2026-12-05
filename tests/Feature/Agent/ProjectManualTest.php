@@ -226,14 +226,16 @@ final class ProjectManualTest extends TestCase
 
     private function interpretation(string $question, array $selection, ?int $quantity): array
     {
-        $focus = ['topic' => 'project information', 'identifiers' => [], 'aspect' => 'overview', 'fields' => ['*']];
+        $inferredInvoiceIds = $quantity === null ? [] : ['F-004', 'F-003', 'F-002'];
+        $focus = ['topic' => 'project information', 'identifiers' => $inferredInvoiceIds, 'aspect' => 'overview', 'fields' => ['*']];
         $delivery = ['kind' => 'answer', 'quantity' => $quantity, 'freshness' => 'source_context'];
 
         return ['language' => 'it', 'intent' => $question, 'action' => 'research', 'kb_queries' => [$question], 'mentions' => [],
             'references_previous_turn' => false, 'focus' => $focus,
             'subquestions' => [$focus + ['question' => $question, 'kb_queries' => [$question], 'context_mode' => 'new',
                 'requires_research' => true, 'deliverable' => $delivery]], 'context_mode' => 'new', 'requires_research' => true,
-            'requires_composition' => false, 'follow_up_target' => 'sources', 'deliverable' => $delivery, 'resolved_references' => [],
+            'requires_composition' => false, 'follow_up_target' => 'sources', 'deliverable' => $delivery,
+            'resolved_references' => $inferredInvoiceIds,
             'transition' => 'new', 'needs_clarification' => false, 'clarification' => '', 'project_manual_selection' => $selection];
     }
 }

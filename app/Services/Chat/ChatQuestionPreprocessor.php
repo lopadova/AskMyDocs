@@ -228,6 +228,7 @@ MEMORY;
             $component = 'interpretation_contract';
             $data = json_decode(strtr(trim($response->content), $references), true, 512, JSON_THROW_ON_ERROR);
             $manualSelection = [];
+            $verifiedInvoiceSelection = false;
             if ($manual !== null && is_array($data)) {
                 $manualSelection = ProjectManualPrompt::selection($data[ProjectManualPrompt::FIELD] ?? null, $manual['ids']);
                 unset($data[ProjectManualPrompt::FIELD]);
@@ -235,9 +236,10 @@ MEMORY;
                 if ($invoiceCount !== null && count($manual['invoice_ids']) >= $invoiceCount) {
                     // This exact request has a locally verified ordered collection.
                     $manualSelection = array_slice($manual['invoice_ids'], 0, $invoiceCount);
+                    $verifiedInvoiceSelection = true;
                 }
                 if ($manualSelection !== []) {
-                    $data = ProjectManualPrompt::preserveResearch($data, array_keys($manual['ids']), $question);
+                    $data = ProjectManualPrompt::preserveResearch($data, array_keys($manual['ids']), $question, $verifiedInvoiceSelection);
                 }
             }
             $initialPlan = null;
@@ -471,7 +473,7 @@ MEMORY;
             // A turn-level correction must not weaken the live part of a compound request.
             $current = ($deliverable['freshness'] ?? null) === 'current' || ($tasks[0]['deliverable']['freshness'] ?? null) === 'current';
             if ($twoCallKind !== 'record' && $textSession && config('reasoning.selective_validation') && count($tasks) <= 1 && $current && $action !== QuestionAction::Recheck
-                && ! ($manualSelection !== [] && ($invoiceCount ?? null) !== null)
+                && ! $verifiedInvoiceSelection
                 && app(\App\Services\Chat\Reasoning\CurrentTaskVerifier::class)->asksOnlyForDocumentedInformation(
                     $question, $data['references_previous_turn'] ? ($reasoningContext ?? []) : []
                 )) {
