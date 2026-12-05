@@ -59,25 +59,32 @@
     overflow-wrap: anywhere;
 }
 
-[data-slot="card"][data-variant="settings"] > [data-slot="card-footer"] {
+:is([data-slot="card"][data-variant="settings"] > [data-slot="card-footer"], [data-slot="card-footer"][data-align]) {
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: 0.5rem;
+}
+
+[data-slot="card"][data-variant="settings"] > [data-slot="card-footer"] {
     border-block-start: 1px solid var(--panel-border);
 }
 
-[data-slot="card"][data-variant="settings"] > [data-slot="card-footer"][data-align="spread"] > .ui-button {
+[data-slot="card"][data-variant="settings"] > [data-slot="card-header"] + [data-slot="card-footer"] {
+    border-block-start: 0;
+}
+
+[data-slot="card-footer"][data-align="spread"] > .ui-button {
     flex: 1 1 9rem;
 }
 
-[data-slot="card"][data-variant="settings"] > [data-slot="card-footer"] > .ui-button {
+:is([data-slot="card"][data-variant="settings"] > [data-slot="card-footer"], [data-slot="card-footer"][data-align]) > .ui-button {
     block-size: auto;
     min-block-size: var(--button-height);
     min-inline-size: 0;
     max-inline-size: 100%;
 }
 
-[data-slot="card"][data-variant="settings"] > [data-slot="card-footer"] .ui-button-label {
+:is([data-slot="card"][data-variant="settings"] > [data-slot="card-footer"], [data-slot="card-footer"][data-align]) .ui-button-label {
     white-space: normal;
     overflow-wrap: anywhere;
 }
@@ -88,7 +95,7 @@
         min-block-size: 2.75rem;
     }
 
-    [data-slot="card"][data-variant="settings"] > [data-slot="card-footer"] > .ui-button {
+    :is([data-slot="card"][data-variant="settings"] > [data-slot="card-footer"], [data-slot="card-footer"][data-align]) > .ui-button {
         min-block-size: max(2.75rem, var(--button-height));
     }
 }

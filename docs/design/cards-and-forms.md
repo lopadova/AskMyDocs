@@ -2,6 +2,8 @@
 
 Apri **Card e form** in UI Foundations all’indirizzo `/app/<teamHash>/developer/ui#cards-and-forms`. La sezione contiene un’impostazione di chat modificabile, una scheda di diagnostica, esempi di campi e i token applicati dal tema. Puoi provare salvataggio, validazione e ripristino su dati sintetici.
 
+La pagina **Impostazioni runtime della piattaforma** applica queste composizioni ai form della chat, dei provider e della Knowledge Base. La guida operativa e la diagnostica usano il footer per le azioni di consultazione.
+
 ## Comporre una card
 
 Usa `Card variant="settings"` con tre zone. Nell’header, la prima riga contiene `CardIcon`, `CardTitle` con un titolo semantico e l’eventuale `CardAction` al margine destro. `CardDescription` mette il sottotitolo su una riga separata a tutta larghezza. Un separatore precede `CardContent`. Se ci sono azioni conclusive, un secondo separatore precede `CardFooter`.
@@ -23,7 +25,7 @@ Metti le card in colonne solo quando ogni card può occupare almeno 320 px. Lasc
 
 ## Comporre un campo
 
-`FormField` associa automaticamente l’etichetta, l’aiuto e l’errore a un controllo. Passa tutte le proprietà ricevute al componente effettivo. Usa `Input` per testo, numeri e credenziali, `SelectField` per una scelta discreta e `Textarea` per testo su più righe.
+`FormField` associa automaticamente l’etichetta, l’aiuto, lo stato e l’errore a un controllo. Usa `labelAction` per il comando di aiuto accanto all’etichetta e `status` per valore effettivo e provenienza. Passa tutte le proprietà ricevute al componente effettivo. Usa `Input` per testo, numeri e credenziali, `SelectField` per una scelta discreta e `Textarea` per testo su più righe.
 
 ```tsx
 <FormField

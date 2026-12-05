@@ -234,7 +234,7 @@
 :root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) [data-slot='card']:where(:not([data-variant='settings'])) {
     padding-block: var(--design-card-padding);
 }
-:root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) :is([data-slot='card-header'], [data-slot='card-content'], [data-slot='card-footer']) {
+:root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) :where([data-slot='card']) > :is([data-slot='card-header'], [data-slot='card-content'], [data-slot='card-footer']) {
     padding-inline: var(--design-card-padding);
 }
 :root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) :is(.editorial-hero h1, .editorial-auth-form > h1, .editorial-auth-caption h2, .collections-header h1, .chat-reader .chat-empty-state h2, .chat-conversation-sidebar-heading-copy strong, .digest-workspace-heading h1) {

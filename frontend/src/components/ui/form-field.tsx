@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { Label } from './label';
 import './form-field.css';
 
-type FieldControlProps = {
+export type FormFieldControlProps = {
     id: string;
     required?: boolean;
     'aria-describedby'?: string;
@@ -11,19 +11,23 @@ type FieldControlProps = {
 
 type FormFieldProps = {
     label: string;
+    labelAction?: ReactNode;
+    status?: ReactNode;
     help?: string;
     error?: string;
     required?: boolean;
-    children: (control: FieldControlProps) => ReactNode;
+    children: (control: FormFieldControlProps) => ReactNode;
 };
 
 /** Binds a visible label, persistent help and validation feedback to one control. */
-export function FormField({ label, help, error, required, children }: FormFieldProps) {
+export function FormField({ label, labelAction, status, help, error, required, children }: FormFieldProps) {
     const id = useId();
-    const describedBy = [help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(' ');
+    const describedBy = [status && `${id}-status`, help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(' ');
+    const fieldLabel = <Label htmlFor={id}>{label}</Label>;
 
     return <div className="form-field">
-        <Label htmlFor={id}>{label}</Label>
+        {labelAction ? <div className="form-field-heading">{fieldLabel}{labelAction}</div> : fieldLabel}
+        {status && <div id={`${id}-status`}>{status}</div>}
         {children({
             id,
             required,
