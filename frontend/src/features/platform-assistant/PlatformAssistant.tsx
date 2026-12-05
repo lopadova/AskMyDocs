@@ -154,13 +154,22 @@ function AssistantPanel({ userId, guide, close, heading, onFollowSource }: {
     const pending = useRef<SidebarSubmission | null>(null);
     const textarea = useRef<HTMLTextAreaElement>(null);
     const scroll = useRef<HTMLDivElement>(null);
+    const newestTurn = useRef<HTMLDivElement>(null);
     const lastTurn = current?.turns.at(-1)?.id;
     const lastStatus = current?.turns.at(-1)?.status;
     const processing = current?.turns.some((turn) => turn.status === 'processing');
+    const waitingForTurn = busy === 'send' && !processing;
 
     useEffect(() => {
-        if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-    }, [lastTurn, lastStatus, busy === 'send']);
+        const body = scroll.current;
+        if (!body) return;
+        if (waitingForTurn) {
+            body.scrollTop = body.scrollHeight;
+        } else if (newestTurn.current) {
+            const padding = Number.parseFloat(window.getComputedStyle(body).paddingTop);
+            body.scrollTop += newestTurn.current.getBoundingClientRect().top - body.getBoundingClientRect().top - padding;
+        }
+    }, [lastTurn, lastStatus, waitingForTurn]);
 
     function reportError(cause: unknown) {
         const reason = assistantError(cause);
@@ -261,7 +270,7 @@ function AssistantPanel({ userId, guide, close, heading, onFollowSource }: {
             {nextCursor != null && <Button size="sm" variant="quiet" busy={busy === 'older'}
                 disabled={busy !== null} onClick={() => void loadOlder()}>{t('Load earlier messages')}</Button>}
             <div role="log" aria-label={t('Conversation')}>
-                {turns.map((turn) => <div key={turn.id} className="platform-assistant-turn">
+                {turns.map((turn) => <div key={turn.id} ref={turn.id === lastTurn ? newestTurn : undefined} className="platform-assistant-turn">
                     {turn.message && <p className="platform-assistant-question">{turn.message}</p>}
                     {turn.status === 'processing' ? <p>{t('Preparing an answer…')}</p>
                         : turn.status === 'failed' ? <p>{t('This question could not be answered. You can ask again.')}</p>
@@ -275,7 +284,7 @@ function AssistantPanel({ userId, guide, close, heading, onFollowSource }: {
                         </div>}
                 </div>)}
             </div>
-            {busy === 'send' && !processing && <p role="status">{t('Preparing an answer…')}</p>}
+            {waitingForTurn && <p role="status">{t('Preparing an answer…')}</p>}
         </div>
         <footer className="platform-assistant-footer">
             {error && <p role="alert">{t(ERRORS[error])}</p>}

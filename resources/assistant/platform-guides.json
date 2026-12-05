@@ -3,6 +3,13 @@
     "it": {
       "label": "Impostazioni runtime della piattaforma",
       "intro": "Usa questa pagina per scegliere i valori condivisi di chat e Knowledge Base, gestire le chiavi dei provider e verificare i parametri che richiedono un deploy.",
+      "fallback": [
+        "Dalla guida della pagina",
+        "Chat predefinita e schede dei provider. Scegli il servizio da usare quando l’organizzazione non ne ha impostato uno. Nella scheda di ciascun provider trovi il suo modello predefinito e puoi aggiornare la chiave API.",
+        "Knowledge Base. L’ingestione regola la sovrapposizione tra segmenti Markdown per documenti nuovi o modificati. La cache riusa gli embedding già calcolati. Il recupero regola quanti passaggi rilevanti possono arrivare alla chat e come ordinarli.",
+        "Gestite dal deploy. Qui controlli il modello di embedding, le dimensioni dei vettori, l’archiviazione delle fonti e il dizionario di ricerca. Le voci sono in sola lettura. Per cambiarle può servire un deploy, una migrazione o una nuova indicizzazione.",
+        "Per capire cosa vale oggi, guarda Effettivo e il badge di origine. Salva crea un override nel database. Rimuovi l’override riapplica il fallback indicato."
+      ],
       "sections": [
         {
           "id": "effective-value",
@@ -55,6 +62,13 @@
     "en": {
       "label": "Platform runtime settings",
       "intro": "Use this page to set shared defaults for chat and the Knowledge Base, manage provider credentials, and check settings that require a deployment.",
+      "fallback": [
+        "From the page guide",
+        "Default chat and provider cards. Choose the service to use when an organisation has selected none. Each provider card shows its default model and lets you update its API key.",
+        "Knowledge Base. Ingestion controls Markdown chunk overlap for new or changed documents. The cache reuses previously computed embeddings. Retrieval controls how many relevant passages can reach the chat and how candidates are ranked.",
+        "Managed by deployment. Review the embedding model, vector dimensions, source storage and search dictionary here. These settings are read-only. Changing them can require a deployment, a migration or reindexing.",
+        "To see what applies today, look at Effective and its source badge. Save creates a database override. Remove override restores the displayed fallback."
+      ],
       "sections": [
         {
           "id": "effective-value",
@@ -109,6 +123,10 @@
     "it": {
       "label": "Organizzazioni",
       "intro": "Questa è la pagina di amministrazione delle organizzazioni della piattaforma.",
+      "fallback": [
+        "Dalla guida della pagina",
+        "Cerca un’organizzazione e apri il suo dettaglio per verificare stato e accessi. Se devi cambiare lo stato, leggi le conseguenze nell’anteprima prima di confermare. Per consultare il registro degli amministratori globali, apri Super amministratori."
+      ],
       "sections": [
         {
           "id": "tenant-lifecycle",
@@ -124,6 +142,10 @@
     "en": {
       "label": "Tenants",
       "intro": "This page administers the platform’s organisations.",
+      "fallback": [
+        "From the page guide",
+        "Find an organisation and open its details to check its status and access. If you need to change its status, review the impact in the preview before confirming. Open Super Admins to review the global administrator roster."
+      ],
       "sections": [
         {
           "id": "tenant-lifecycle",
@@ -141,6 +163,10 @@
     "it": {
       "label": "Super amministratori",
       "intro": "Questa pagina mostra il registro degli amministratori e le organizzazioni a cui sono associati.",
+      "fallback": [
+        "Dalla guida della pagina",
+        "Cerca un account nel registro e apri il suo dettaglio per consultare le associazioni alle organizzazioni. L’indicazione di amministratore di sistema identifica l’accesso alla piattaforma."
+      ],
       "sections": [
         {
           "id": "admin-roster",
@@ -156,6 +182,10 @@
     "en": {
       "label": "Super Admins",
       "intro": "This page lists administrators and their organisation associations.",
+      "fallback": [
+        "From the page guide",
+        "Find an account in the roster and open its details to review organisation associations. The system administrator indicator identifies access to the platform."
+      ],
       "sections": [
         {
           "id": "admin-roster",
