@@ -39,6 +39,7 @@ import { SourceAclView } from '../features/admin/source-acl/SourceAclView';
 import { WikiHealthView } from '../features/admin/wiki-health/WikiHealthView';
 import { WikiIndicesView } from '../features/admin/wiki-indices/WikiIndicesView';
 import { WikiExplorerView } from '../features/admin/wiki-explorer/WikiExplorerView';
+import { ProjectManualView } from '../features/admin/project-manual/ProjectManualView';
 import { AutoWikiSettingsView } from '../features/admin/autowiki-settings/AutoWikiSettingsView';
 import { RetrievalProfilesView } from '../features/admin/retrieval-profiles/RetrievalProfilesView';
 import { TimeMachineView } from '../features/admin/time-machine/TimeMachineView';
@@ -1027,6 +1028,19 @@ const adminWikiExplorerRoute = createRoute({
     component: AdminWikiExplorerRoute,
 });
 
+const adminProjectManualRoute = createRoute({
+    getParentRoute: () => teamRoute,
+    path: 'admin/kb/project-manual',
+    validateSearch: knowledgeSearchSchema,
+    component: () => (
+        <RequireRole roles={['admin', 'super-admin']}>
+            <AdminShell section="project-manual">
+                <ProjectManualView />
+            </AdminShell>
+        </RequireRole>
+    ),
+});
+
 function AdminAutoWikiSettingsRoute() {
     return (
         <RequireRole roles={['admin', 'super-admin']}>
@@ -1636,6 +1650,7 @@ const teamChildren = [
     adminWikiHealthRoute,
     adminWikiIndicesRoute,
     adminWikiExplorerRoute,
+    adminProjectManualRoute,
     adminAutoWikiSettingsRoute,
     adminRetrievalProfilesRoute,
     adminTagsRoute,

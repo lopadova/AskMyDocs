@@ -1,6 +1,10 @@
 {
   "projects": "progetti",
   "Project manual": "Manuale del progetto",
+  "Project handbook": "Bignami di progetto",
+  "Create or update a project handbook from indexed documents.": "Crea o aggiorna il Bignami dai documenti già indicizzati.",
+  "Uses indexed documents and makes the manual available to the project chat.": "Usa i documenti già indicizzati e rende il Bignami disponibile nella chat del progetto.",
+  "The project list could not be loaded.": "Impossibile caricare l’elenco dei progetti.",
   "Create manual": "Crea Bignami",
   "Update manual": "Aggiorna Bignami",
   "Uses documents already indexed.": "Usa i documenti già indicizzati.",

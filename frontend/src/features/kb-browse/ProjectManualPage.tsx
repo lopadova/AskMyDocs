@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { useUiTranslation } from '../../lib/ui-locale';
 import type { ProjectManual } from './kb-browse.api';
@@ -11,8 +11,10 @@ const sectionTitles = {
     recent: 'Recently imported',
 } as const;
 
-interface Props {
+export interface ProjectManualPageProps {
     project: string;
+    heading?: string;
+    projectPicker?: ReactNode;
     manual?: ProjectManual | null;
     loading: boolean;
     failed: boolean;
@@ -22,7 +24,7 @@ interface Props {
     refreshStatus?: 'queued' | 'finished' | 'current' | 'error';
 }
 
-export function ProjectManualPage({ project, manual, loading, failed, onOpenSource, onRefresh, refreshBusy, refreshStatus }: Props) {
+export function ProjectManualPage({ project, heading = 'Project manual', projectPicker, manual, loading, failed, onOpenSource, onRefresh, refreshBusy, refreshStatus }: ProjectManualPageProps) {
     const { t, locale } = useUiTranslation();
     const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
 
@@ -36,17 +38,22 @@ export function ProjectManualPage({ project, manual, loading, failed, onOpenSour
         <article className="kb-browse-document kb-project-manual" data-testid="project-manual">
             <header className="kb-project-manual-header">
                 <div>
-                    <h1>{t('Project manual')}</h1>
+                    <h1>{t(heading)}</h1>
                     {manual?.updated_at && (
                         <p className="kb-browse-hint">{t('Updated')} <time dateTime={manual.updated_at}>{date.format(new Date(manual.updated_at))}</time></p>
                     )}
+                    {projectPicker}
                 </div>
                 {onRefresh && (
                     <div className="kb-project-manual-refresh">
                         <Button variant="secondary" size="sm" onClick={onRefresh} busy={refreshBusy} aria-describedby="project-manual-refresh-help">
                             {t(manual?.status === 'ready' ? 'Update manual' : 'Create manual')}
                         </Button>
-                        <span className="kb-browse-hint" id="project-manual-refresh-help">{t('Uses documents already indexed.')}</span>
+                        <span className="kb-browse-hint" id="project-manual-refresh-help">
+                            {t(manual?.status === 'not_enabled'
+                                ? 'Uses indexed documents and makes the manual available to the project chat.'
+                                : 'Uses documents already indexed.')}
+                        </span>
                     </div>
                 )}
             </header>

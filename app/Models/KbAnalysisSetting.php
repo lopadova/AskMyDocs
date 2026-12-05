@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property bool|null $autowiki_enabled
  * @property bool|null $autowiki_canonical
  * @property bool|null $autowiki_non_canonical
+ * @property bool|null $project_manual_enabled
  */
 class KbAnalysisSetting extends Model
 {
@@ -45,6 +46,7 @@ class KbAnalysisSetting extends Model
         'autowiki_enabled',
         'autowiki_canonical',
         'autowiki_non_canonical',
+        'project_manual_enabled',
     ];
 
     protected $casts = [
@@ -55,5 +57,6 @@ class KbAnalysisSetting extends Model
         'autowiki_enabled' => 'boolean',
         'autowiki_canonical' => 'boolean',
         'autowiki_non_canonical' => 'boolean',
+        'project_manual_enabled' => 'boolean',
     ];
 }

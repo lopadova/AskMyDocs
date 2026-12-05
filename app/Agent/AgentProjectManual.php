@@ -26,7 +26,7 @@ final readonly class AgentProjectManual
     public function load(AgentRun $run, AgentExecutionContext $context, ?RetrievalFilters $filters = null): ?array
     {
         $project = $context->projectKey;
-        if ($project === null || ! ProjectManual::enabled($context->tenantId, $project)
+        if ($project === null
             || $run->channel !== 'chat' || $run->actor_type !== 'user' || $run->conversation_id === null
             || data_get($run->input_json, 'research_parent_id') !== null
             || data_get($run->input_json, 'pact_task_id') !== null || data_get($run->input_json, 'pact_client_task_id') !== null
@@ -35,6 +35,9 @@ final readonly class AgentProjectManual
         }
 
         try {
+            if (! ProjectManual::enabled($context->tenantId, $project)) {
+                return null;
+            }
             $actor = $run->user()->first();
             return $actor === null ? null : $this->reader->read($context->tenantId, $project, $actor,
                 $filters ?? $this->filters->forRun($run, $context), fullCorpus: true);

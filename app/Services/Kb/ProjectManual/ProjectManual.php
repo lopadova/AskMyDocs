@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Kb\ProjectManual;
 
+use App\Models\KbAnalysisSetting;
 use App\Models\KnowledgeDocument;
 use App\Models\User;
 use Padosoft\LaravelAiFinOps\Contracts\TokenEstimator;
@@ -12,8 +13,22 @@ final class ProjectManual
 {
     public static function enabled(string $tenant, string $project): bool
     {
-        return $project !== '' && $project !== '*'
-            && in_array($project, (array) (config('project-manual.projects', [])[$tenant] ?? []), true);
+        if ($project === '' || $project === '*') {
+            return false;
+        }
+
+        return in_array($project, (array) (config('project-manual.projects', [])[$tenant] ?? []), true)
+            || KbAnalysisSetting::query()->forTenant($tenant)->where('project_key', $project)
+                ->where('project_manual_enabled', true)->exists();
+    }
+
+    public static function enable(string $tenant, string $project): void
+    {
+        KbAnalysisSetting::query()->upsert([
+            'tenant_id' => $tenant,
+            'project_key' => $project,
+            'project_manual_enabled' => true,
+        ], ['tenant_id', 'project_key'], ['project_manual_enabled']);
     }
 
     public static function canRead(User $actor, string $project): bool

@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Jobs\CompileProjectManualJob;
 use App\Models\User;
+use App\Services\Admin\ProjectCatalogService;
 use App\Services\Kb\ProjectManual\ProjectManual;
 use App\Services\Kb\ProjectManual\ProjectManualCompiler;
 use App\Services\Kb\ProjectManual\ProjectManualReader;
@@ -16,16 +17,30 @@ use Illuminate\Http\Request;
 
 final readonly class KbProjectManualController
 {
-    public function __construct(private TenantContext $tenants, private ProjectManualReader $reader, private ProjectManualCompiler $compiler) {}
+    public function __construct(
+        private TenantContext $tenants,
+        private ProjectManualReader $reader,
+        private ProjectManualCompiler $compiler,
+        private ProjectCatalogService $projects,
+    ) {}
 
     public function __invoke(Request $request, string $project): JsonResponse
     {
         $actor = $request->user();
-        abort_unless($actor instanceof User, 404);
+        abort_unless($actor instanceof User && $project !== '*' && ProjectManual::canRead($actor, $project), 404);
         $tenant = $this->tenants->current();
-        $manual = $this->reader->read($tenant, $project, $actor, RetrievalFilters::forLegacyProject($project));
-        abort_if($manual === null, 404);
         $canRefresh = $actor->hasAnyRole(['admin', 'super-admin']);
+        $manual = $this->reader->read($tenant, $project, $actor, RetrievalFilters::forLegacyProject($project));
+        if ($manual === null) {
+            abort_unless($canRefresh && $this->projects->contains($project), 404);
+            return response()->json([
+                'status' => 'not_enabled',
+                'updated_at' => null,
+                'can_refresh' => true,
+                'needs_refresh' => $this->compiler->needsRefresh($tenant, $project),
+                'sections' => [],
+            ])->header('Cache-Control', 'private, no-store');
+        }
 
         $sections = [];
         foreach ([...$manual['core'], ...$manual['recent']] as $entry) {
@@ -50,7 +65,11 @@ final readonly class KbProjectManualController
         $actor = $request->user();
         abort_unless($actor instanceof User && $actor->hasAnyRole(['admin', 'super-admin']), 403);
         $tenant = $this->tenants->current();
-        abort_unless(ProjectManual::enabled($tenant, $project) && ProjectManual::canRead($actor, $project), 404);
+        abort_unless($project !== '*' && ProjectManual::canRead($actor, $project), 404);
+        if (! ProjectManual::enabled($tenant, $project)) {
+            abort_unless($this->projects->contains($project), 404);
+            ProjectManual::enable($tenant, $project);
+        }
 
         if (! $this->compiler->needsRefresh($tenant, $project)) {
             return response()->json(['status' => 'current']);
