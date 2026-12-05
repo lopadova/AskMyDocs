@@ -30,6 +30,7 @@
         "padosoft/askmydocs-connector-onedrive": "^1.2",
         "padosoft/askmydocs-mcp-pack": "^2.0.1",
         "padosoft/eval-harness": "^1.3.0",
+        "padosoft/laravel-agent-sidebar": "0.2.0",
         "padosoft/laravel-ai-act-compliance": "^1.5.0",
         "padosoft/laravel-ai-act-compliance-admin": "^1.5.0",
         "padosoft/laravel-ai-finops": "^1.4",
@@ -102,6 +103,36 @@
     "prefer-stable": true,
     "repositories": [
         {
+            "type": "package",
+            "package": {
+                "name": "padosoft/laravel-agent-sidebar",
+                "version": "0.2.0",
+                "description": "Persistent, application-scoped sidebar conversations and read-only tools for Laravel AI.",
+                "license": "MIT",
+                "source": {
+                    "type": "git",
+                    "url": "https://github.com/padosoft/laravel-agent-sidebar.git",
+                    "reference": "90a46e8d0fcc3f0a45ed3357e1406134d8a41413"
+                },
+                "dist": {
+                    "type": "zip",
+                    "url": "https://api.github.com/repos/padosoft/laravel-agent-sidebar/zipball/90a46e8d0fcc3f0a45ed3357e1406134d8a41413",
+                    "reference": "90a46e8d0fcc3f0a45ed3357e1406134d8a41413"
+                },
+                "require": {
+                    "php": "^8.3",
+                    "laravel/framework": "^12.62 || ^13.15",
+                    "laravel/ai": "^0.11"
+                },
+                "autoload": {
+                    "psr-4": {
+                        "Padosoft\\AgentSidebar\\": "src/"
+                    }
+                }
+            },
+            "comment": "Pinned upstream source. The Composer hook adapts web-only guide turns to AskMyDocs's current Laravel AI SDK."
+        },
+        {
             "type": "vcs",
             "url": "https://github.com/padosoft/askmydocs-connector-gmail-api"
         },
@@ -172,12 +203,14 @@
         "post-install-cmd": [
             "@php scripts/composer/patch-api-connector-headers.php",
             "@php scripts/composer/patch-api-connector-structured-responses.php",
-            "@php scripts/composer/patch-api-connector-identity-fields.php"
+            "@php scripts/composer/patch-api-connector-identity-fields.php",
+            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php"
         ],
         "post-update-cmd": [
             "@php scripts/composer/patch-api-connector-headers.php",
             "@php scripts/composer/patch-api-connector-structured-responses.php",
-            "@php scripts/composer/patch-api-connector-identity-fields.php"
+            "@php scripts/composer/patch-api-connector-identity-fields.php",
+            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php"
         ]
     }
 }

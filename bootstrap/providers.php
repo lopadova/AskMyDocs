@@ -5,6 +5,7 @@ $providers = [
     App\Providers\AgentRealtimeServiceProvider::class,
     App\Providers\OAuthServiceProvider::class,
     App\Providers\AiServiceProvider::class,
+    App\Providers\PlatformAssistantServiceProvider::class,
     App\Providers\ChatLogServiceProvider::class,
     // v8.9 — UI drag-and-drop upload progress wiring: KnowledgeDocument
     // observer (doc-id link) + 3 queue-event listeners (item status

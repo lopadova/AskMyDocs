@@ -14,13 +14,25 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\SpaController;
 use App\Http\Controllers\TestingController;
+use App\Http\Controllers\Api\SystemAdmin\PlatformAssistantContextController;
+use App\Services\PlatformAssistant\PlatformAssistantHost;
 use Illuminate\Support\Facades\Route;
+use Padosoft\AgentSidebar\AgentSidebar;
+use Padosoft\AgentSidebar\PrivateJson;
 
 // One catalog route serves both the SPA session and tenant-bound automation.
 // Registering this URL again inside the web-only auth group shadows the API route.
 Route::get('/api/chat/live-sources', AgentLiveSourceController::class)
     ->middleware(['auth:sanctum', 'tenant.authorize', \App\Http\Middleware\ChatApiTokenAccess::class.':session'])
     ->name('api.chat.live-sources');
+
+Route::middleware(['can:platform.admin'])->group(function (): void {
+    AgentSidebar::routes('api/system-admin/assistant', 'platform-assistant.');
+    Route::get('/api/system-admin/assistant/context/{guide}', PlatformAssistantContextController::class)
+        ->whereIn('guide', array_keys(PlatformAssistantHost::PAGES))
+        ->middleware([PrivateJson::class, 'web', 'auth'])
+        ->name(PlatformAssistantHost::CONTEXT_ROUTE);
+});
 
 Route::get('/', fn () => view('landing'))->name('home');
 
