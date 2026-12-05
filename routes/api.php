@@ -267,6 +267,9 @@ Route::middleware([
     Route::get('/kb/tree', KbTreeReaderController::class)
         ->middleware('token.ability:kb:read')
         ->name('api.kb.tree');
+    Route::get('/kb/projects/{project}/wiki/home', \App\Http\Controllers\Api\KbProjectManualController::class)
+        ->middleware('token.ability:kb:read')
+        ->name('api.kb.project-manual');
 
     // Wikilink hover-card resolver for the React chat UI. Uses the
     // default-scoped KnowledgeDocument so soft-deletes + RBAC filter

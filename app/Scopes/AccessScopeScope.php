@@ -57,6 +57,11 @@ class AccessScopeScope implements Scope
             return;
         }
 
+        $this->constrainForUser($builder, $model, $user);
+    }
+
+    public function constrainForUser(Builder $builder, Model $model, User $user): void
+    {
         if ($user->canReadAllProjects()) {
             return;
         }

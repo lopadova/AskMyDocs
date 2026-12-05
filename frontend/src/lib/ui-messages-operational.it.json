@@ -1,5 +1,13 @@
 {
   "projects": "progetti",
+  "Project manual": "Manuale del progetto",
+  "Manual contents": "Indice del manuale",
+  "Documented KPIs": "KPI documentati",
+  "Recently imported": "Importati di recente",
+  "Loading the project manual…": "Caricamento del manuale del progetto…",
+  "The manual could not be opened. You can still browse the project documents.": "Impossibile aprire il manuale. Puoi comunque consultare i documenti del progetto.",
+  "The manual is being prepared. You can browse the documents meanwhile.": "Il manuale è in preparazione. Nel frattempo puoi consultare i documenti.",
+  "There are no readable passages in this manual yet.": "Il manuale non contiene ancora passaggi consultabili.",
   "Dismiss": "Ignora",
   "Start a chat that is not saved": "Avvia una chat che non viene salvata",
   "Anonymous": "Anonima",

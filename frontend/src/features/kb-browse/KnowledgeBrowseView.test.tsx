@@ -10,7 +10,7 @@ import { useTeamStore } from '../../lib/team-store';
 import { kbBrowseApi } from './kb-browse.api';
 import { KnowledgeBrowseView } from './KnowledgeBrowseView';
 
-let search: { doc?: number } = {};
+let search: { doc?: number; project?: string } = {};
 
 vi.mock('@tanstack/react-router', () => ({
     useSearch: () => search,
@@ -88,11 +88,31 @@ beforeEach(() => {
         tree([{ id: 1, name: '0001-cache.md', path: 'engineering/adr/0001-cache.md' }]),
     );
     vi.spyOn(chatApi, 'fetchCitationDocument').mockResolvedValue(document());
+    vi.spyOn(kbBrowseApi, 'manual').mockResolvedValue(null);
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('KnowledgeBrowseView', () => {
+    it('opens the project manual first and follows a cited source with the keyboard', async () => {
+        vi.mocked(kbBrowseApi.manual).mockResolvedValue({
+            status: 'ready',
+            updated_at: '2026-12-05T10:00:00Z',
+            sections: [{ key: 'procedures', entries: [{ id: 'one', document_id: 1, chunk_id: 2,
+                title: 'Source procedure', heading: '', text: 'Complete an intake before assigning the case.',
+                imported_at: null }] }],
+        });
+        search = { project: 'engineering' };
+        const user = userEvent.setup();
+        renderView(<KnowledgeBrowseView />);
+
+        expect(await screen.findByText('Complete an intake before assigning the case.')).toBeInTheDocument();
+        expect(kbBrowseApi.manual).toHaveBeenCalledWith('engineering');
+        screen.getByRole('link', { name: 'Source procedure' }).focus();
+        await user.keyboard('{Enter}');
+        expect(await screen.findByTestId('kb-browse-detail-title')).toHaveTextContent('Cache ADR');
+        expect(chatApi.fetchCitationDocument).toHaveBeenCalledWith(1);
+    });
     it('hides the "Include deleted" toggle — the reader endpoint never returns trashed docs', async () => {
         renderView(<KnowledgeBrowseView />);
 
