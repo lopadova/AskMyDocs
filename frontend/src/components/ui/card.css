@@ -1,0 +1,15 @@
+[data-slot="card"][data-variant="settings"] {
+    --settings-card-inset: var(--design-card-padding, 1.5rem);
+    gap: 1.25rem;
+    min-inline-size: 0;
+    padding-block: var(--settings-card-inset);
+    border-color: var(--panel-border-strong);
+    border-radius: var(--design-card-radius, 0.75rem);
+    box-shadow: none;
+}
+
+[data-slot="card"][data-variant="settings"] > :is(
+    [data-slot="card-header"], [data-slot="card-content"], [data-slot="card-footer"]
+) {
+    padding-inline: var(--settings-card-inset);
+}

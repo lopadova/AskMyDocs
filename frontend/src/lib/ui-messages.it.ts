@@ -3,6 +3,7 @@ import operational from './ui-messages-operational.it.json';
 import { SETTINGS_MESSAGES_IT } from '../features/admin/app-settings/settings-messages.it';
 import { MCP_TOKENS_MESSAGES_IT } from '../features/admin/mcp-tokens/mcp-tokens-messages.it';
 import { AI_USAGE_MESSAGES_IT } from '../features/admin/ai-usage/ai-usage.messages.it';
+import { CARDS_AND_FORMS_MESSAGES_IT } from '../features/developer/cards-and-forms-messages.it';
 
 import { RUNTIME_SETTINGS_MESSAGES_IT } from '../features/system-admin/runtime-settings/runtime-settings-messages.it';
 
@@ -383,4 +384,5 @@ export const IT_MESSAGES: Record<string, string> = {
     'Data agent access for {label}': 'Accesso all’agente dati per {label}',
     ...RUNTIME_SETTINGS_MESSAGES_IT,
     ...PLATFORM_ASSISTANT_MESSAGES_IT,
+    ...CARDS_AND_FORMS_MESSAGES_IT,
 };
