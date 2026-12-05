@@ -231,7 +231,7 @@
 :root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) .editorial-hero--compact .editorial-hero-copy { padding: var(--design-hero-compact-padding); }
 :root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) .chat-live-source-popover-header { padding: max(12px, calc(var(--design-card-padding) * .6)); }
 
-:root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) [data-slot='card'] {
+:root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) [data-slot='card']:where(:not([data-variant='settings'])) {
     padding-block: var(--design-card-padding);
 }
 :root[data-design-theme]:is([data-design-theme='tech-pro'], [data-design-theme='retro-future'], [data-design-theme='dynamic-office'], [data-design-theme='luxury']) :is([data-slot='card-header'], [data-slot='card-content'], [data-slot='card-footer']) {

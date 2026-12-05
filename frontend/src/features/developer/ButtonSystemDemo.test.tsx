@@ -59,13 +59,26 @@ describe('ButtonSystemDemo', () => {
         expect(form.getByText('Database override')).toBeInTheDocument();
         expect(form.getByRole('status')).toHaveTextContent('The effective value has been updated.');
 
-        fireEvent.click(form.getByRole('button', { name: 'Reset example' }));
+        fireEvent.change(model, { target: { value: 'another-model' } });
+        fireEvent.click(form.getByRole('button', { name: 'Discard changes' }));
+        expect(model).toHaveValue('example/model');
+
+        const options = form.getByRole('button', { name: 'Example options' });
+        fireEvent.click(options);
+        const popover = within(screen.getByRole('dialog', { name: 'Example options' }));
+        fireEvent.click(popover.getByRole('button', { name: 'Reset example' }));
         expect(model).toHaveValue('openai/gpt-4o-mini');
         expect(form.getByText('Environment')).toBeInTheDocument();
 
         const deployment = within(cards.getByRole('region', { name: 'Managed by deployment' }));
         expect(deployment.getByText('Read only')).toBeInTheDocument();
-        expect(deployment.queryByRole('button')).not.toBeInTheDocument();
+        const guidance = deployment.getByRole('button', { name: 'Show guidance' });
+        expect(guidance).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(guidance);
+        expect(deployment.getByText('Review model and dimensions together before rebuilding the index.')).toBeVisible();
+        expect(guidance).toHaveAttribute('aria-expanded', 'true');
+        expect(save.closest('[data-slot="card-footer"]')).toHaveAttribute('data-align', 'spread');
+        expect(guidance.closest('[data-slot="card-footer"]')).toHaveAttribute('data-align', 'end');
         expect(cards.getByLabelText('API key')).toHaveValue('');
         expect(cards.getByRole('button', { name: 'Saving changes' })).toBeDisabled();
     });

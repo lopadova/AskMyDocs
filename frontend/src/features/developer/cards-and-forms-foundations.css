@@ -25,18 +25,18 @@
 
 .field-foundations-form { min-inline-size: 0; }
 .field-foundations-fields { display: grid; gap: 1rem; }
-.field-foundations-card-title, .field-foundations-effective, .field-foundations-actions,
-.field-foundations-meta, .field-foundations-diagnostics dd, .field-foundations-tokens dt {
+.field-foundations-effective, .field-foundations-meta, .field-foundations-diagnostics dd,
+.field-foundations-tokens dt {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
 }
 
-.field-foundations-card-title svg, .field-foundations-meta svg { color: var(--fg-1); }
+.field-foundations-meta svg { color: var(--fg-1); }
 .field-foundations-effective { color: var(--fg-1); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
 .field-foundations-effective bdi { color: var(--fg-0); font-family: var(--font-mono); }
-.field-foundations-feedback { flex-basis: 100%; color: var(--fg-2); font-size: 0.875rem; }
+.field-foundations-feedback { color: var(--fg-2); font-size: 0.875rem; }
 .field-foundations-feedback:empty {
     position: absolute;
     inline-size: 1px;
@@ -59,10 +59,8 @@
     display: grid;
     gap: 1rem;
     min-inline-size: 0;
-    padding: 1rem;
-    border: 1px solid var(--panel-border-strong);
-    border-radius: var(--design-card-radius, 0.75rem);
-    background: var(--card);
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--panel-border-strong);
 }
 
 .field-foundations-tokens > div {
@@ -81,6 +79,12 @@
     border-radius: 0.25rem;
 }
 
-@media (pointer: coarse), (max-width: 640px) {
-    .field-foundations-actions .ui-button { min-block-size: 2.75rem; }
+.field-foundations-options {
+    z-index: 1152;
+    padding: 0.375rem;
+    border: 1px solid var(--panel-border-strong);
+    border-radius: var(--design-control-radius, 0.5rem);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow);
 }

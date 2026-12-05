@@ -4,7 +4,14 @@ Apri **Card e form** in UI Foundations all’indirizzo `/app/<teamHash>/develope
 
 ## Comporre una card
 
-Usa `Card variant="settings"` con `CardHeader`, `CardContent` e, quando serve, `CardFooter`. Nell’header metti un titolo semantico, una frase di contesto se utile e lo stato solo se serve per decidere. Per un provider raggruppa modello e chiave sotto lo stesso titolo. Se i due controlli si salvano separatamente, ognuno mantiene la propria azione. Se la modifica è atomica, un solo **Salva** chiude il form.
+Usa `Card variant="settings"` con tre zone. Nell’header, la prima riga contiene `CardIcon`, `CardTitle` con un titolo semantico e l’eventuale `CardAction` al margine destro. `CardDescription` mette il sottotitolo su una riga separata a tutta larghezza. Un separatore precede `CardContent`. Se ci sono azioni conclusive, un secondo separatore precede `CardFooter`.
+
+| Footer | Uso |
+| --- | --- |
+| `align="spread"` | I pulsanti si dividono tutta la riga in parti uguali. Su una card stretta vanno a capo mantenendo l’ordine. |
+| `align="end"` | I pulsanti hanno la larghezza della loro etichetta e si raccolgono a destra, a sinistra nelle interfacce RTL. |
+
+Per un provider raggruppa modello e chiave sotto lo stesso titolo. Se i due controlli si salvano separatamente, ognuno mantiene la propria azione. Se la modifica è atomica, un solo **Salva** chiude il form.
 
 | Composizione | Corpo | Azioni |
 | --- | --- | --- |
@@ -46,7 +53,7 @@ Metti le card in colonne solo quando ogni card può occupare almeno 320 px. Lasc
 | --- | --- |
 | Superficie della card | `--card` e `--card-foreground` |
 | Bordo e raggio della card | `--panel-border-strong` e `--design-card-radius` |
-| Inset e ritmo della card | `--design-card-padding` con fallback a 24 px e 20 px tra header, contenuto e footer |
+| Inset e separatori della card | `--design-card-padding` con fallback a 24 px. Linee da 1 px con `--panel-border` tra le zone. |
 | Bordo, raggio e focus del controllo | `--input`, `--design-control-radius`, `--ring` |
 | Aiuto ed errore | `--fg-2` e `--err`, accompagnati da testo |
 | Altezza e ritmo del form | Minimo 40 px per input e select, 44 px su touch o schermo stretto. 8 px dentro il campo, 16 px tra campi. |
