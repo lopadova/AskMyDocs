@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Padosoft\AgentSidebar\SidebarAgent;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 final class PlatformAssistantTest extends TestCase
@@ -62,8 +63,8 @@ final class PlatformAssistantTest extends TestCase
         $this->signIn($this->user('system-admin'));
         config(['ai.providers.openai.key' => 'fixture-do-not-send-to-the-model', 'kb.sources.path_prefix' => 'fixture-private-prefix']);
         SidebarAgent::fake([
-            json_encode(['answer' => 'Vedi Effettivo e il badge di origine.', 'source_ids' => ['platform-guide.runtime-settings.it.effective-value']], JSON_THROW_ON_ERROR),
-            json_encode(['answer' => 'Apri il dettaglio dell’organizzazione.', 'source_ids' => ['platform-guide.tenants.it.tenant-lifecycle']], JSON_THROW_ON_ERROR),
+            ['answer' => 'Vedi Effettivo e il badge di origine.', 'source_ids' => ['platform-guide.runtime-settings.it.effective-value']],
+            ['answer' => 'Apri il dettaglio dell’organizzazione.', 'source_ids' => ['platform-guide.tenants.it.tenant-lifecycle']],
         ]);
 
         $payload = $this->submission('runtime-settings', 'Quale valore viene applicato?');
@@ -118,6 +119,88 @@ final class PlatformAssistantTest extends TestCase
     public function test_sidebar_uses_the_installed_sdk_gateway_and_existing_platform_provider(): void
     {
         $this->signIn($this->user('system-admin'));
+        $this->fakeOpenRouterResponse(json_encode([
+            'answer' => 'Apri la guida operativa.',
+            'source_ids' => ['platform-guide.runtime-settings.it.effective-value'],
+        ], JSON_THROW_ON_ERROR));
+
+        $payload = $this->submission('runtime-settings', 'Dove leggo le istruzioni?');
+        $this->postJson(self::API.'/session/turns', $payload)
+            ->assertCreated()->assertJsonPath('turn.answer', 'Apri la guida operativa.')
+            ->assertJsonPath('turn.sources.0.url', '/app/system/runtime-settings#guide-effective-value');
+        $this->postJson(self::API.'/session/turns', $payload)->assertOk();
+        Http::assertSentCount(1);
+        Http::assertSent(function ($request): bool {
+            $format = $request['response_format'];
+            $schema = $format['json_schema']['schema'];
+
+            return $request->hasHeader('Authorization', 'Bearer fixture-sidebar-authorization')
+                && $request['model'] === 'fixture/sidebar-model'
+                && ! str_contains($request->body(), 'fixture-sidebar-authorization')
+                && $format['type'] === 'json_schema'
+                && $format['json_schema']['strict'] === true
+                && $schema['required'] === ['answer', 'source_ids']
+                && $schema['properties']['source_ids']['items']['enum'] === [
+                    'platform-guide.runtime-settings.it.effective-value',
+                    'platform-guide.runtime-settings.it.change-and-restore',
+                    'platform-guide.runtime-settings.it.credentials',
+                    'platform-guide.runtime-settings.it.knowledge-base',
+                    'platform-guide.runtime-settings.it.managed-deploy',
+                ];
+        });
+    }
+
+    #[DataProvider('invalidModelResponses')]
+    public function test_invalid_model_output_returns_the_localized_current_guide(
+        string $content,
+        string $locale,
+        string $question,
+        string $heading,
+        string $example,
+    ): void {
+        $this->signIn($this->user('system-admin', $locale));
+        $this->fakeOpenRouterResponse($content);
+        $payload = $this->submission('runtime-settings', $question);
+        $response = $this->postJson(self::API.'/session/turns', $payload)
+            ->assertCreated()
+            ->assertJsonPath('turn.status', 'completed')
+            ->assertJsonPath('turn.error_code', null)
+            ->assertJsonPath('turn.sources.0.url', '/app/system/runtime-settings#guide-effective-value')
+            ->assertJsonPath('turn.sources.4.url', '/app/system/runtime-settings#guide-managed-deploy')
+            ->assertDontSee('fixture-discarded-model-output')
+            ->assertDontSee('platform-guide.tenants');
+
+        $this->assertStringStartsWith($heading."\n\n", $response->json('turn.answer'));
+        $this->assertStringContainsString($example, $response->json('turn.answer'));
+        $this->getJson(self::API.'/session')->assertOk()
+            ->assertJsonPath('turns.0.answer', $response->json('turn.answer'));
+        $this->postJson(self::API.'/session/turns', $payload)->assertOk()
+            ->assertJsonPath('turn.answer', $response->json('turn.answer'));
+        Http::assertSentCount(1);
+    }
+
+    public static function invalidModelResponses(): array
+    {
+        return [
+            'plain text for the reported Italian question' => [
+                'fixture-discarded-model-output',
+                'it',
+                'A cosa servono tutti queste configurazioni?',
+                'Dalla guida della pagina',
+                'Chat predefinita',
+            ],
+            'valid JSON with a citation outside the current guide' => [
+                '{"answer":"fixture-discarded-model-output","source_ids":["platform-guide.tenants.en.tenant-lifecycle"]}',
+                'en',
+                'What are all these settings for?',
+                'From the page guide',
+                'Default chat',
+            ],
+        ];
+    }
+
+    private function fakeOpenRouterResponse(string $content): void
+    {
         config([
             'agent-sidebar.provider' => null,
             'ai.default' => 'openrouter',
@@ -130,27 +213,18 @@ final class PlatformAssistantTest extends TestCase
                 'model' => 'fixture/sidebar-model',
                 'choices' => [['message' => [
                     'role' => 'assistant',
-                    'content' => json_encode(['answer' => 'Apri la guida operativa.', 'source_ids' => []], JSON_THROW_ON_ERROR),
+                    'content' => $content,
                 ], 'finish_reason' => 'stop']],
                 'usage' => ['prompt_tokens' => 80, 'completion_tokens' => 12, 'total_tokens' => 92],
             ]),
         ]);
-
-        $payload = $this->submission('runtime-settings', 'Dove leggo le istruzioni?');
-        $this->postJson(self::API.'/session/turns', $payload)
-            ->assertCreated()->assertJsonPath('turn.answer', 'Apri la guida operativa.');
-        $this->postJson(self::API.'/session/turns', $payload)->assertOk();
-        Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer fixture-sidebar-authorization')
-            && $request['model'] === 'fixture/sidebar-model'
-            && ! str_contains($request->body(), 'fixture-sidebar-authorization'));
     }
 
-    private function user(string $role): User
+    private function user(string $role, string $locale = 'it'): User
     {
         $user = User::create([
             'name' => 'Operatore di prova', 'email' => Str::uuid().'@example.test',
-            'password' => Hash::make('fixture-password'), 'locale' => 'it',
+            'password' => Hash::make('fixture-password'), 'locale' => $locale,
         ]);
         $user->assignRole($role);
 

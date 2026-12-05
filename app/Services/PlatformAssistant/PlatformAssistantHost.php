@@ -51,7 +51,12 @@ final class PlatformAssistantHost implements Host
             $sourceIds[] = $id;
         }
 
-        return new Page($guide['label'], implode("\n\n", $summary), $sourceIds);
+        return new Page(
+            $guide['label'],
+            implode("\n\n", $summary),
+            $sourceIds,
+            fallbackAnswer: implode("\n\n", $guide['fallback']),
+        );
     }
 
     public function sources(Subject $subject, array $ids): iterable
