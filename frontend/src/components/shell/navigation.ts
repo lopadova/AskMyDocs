@@ -42,7 +42,7 @@ export const NAV_DESCRIPTIONS: Partial<Record<SidebarSection, string>> = {
     'ai-usage': 'Review tokens, costs and models used by your tenant.',
     kb: 'Read, organise, and maintain your source documents.', collections: 'Group documents around a topic or a shared purpose.',
     insights: 'Find documents to improve, classify, or promote.', 'kb-insights': 'Review suggestions after a document changes.', 'content-gaps': 'Turn unanswered questions into useful knowledge.',
-    'project-manual': 'Create or update a project handbook from indexed documents.',
+    'project-manual': 'Create or update a project manual from indexed documents.',
     'wiki-explorer': 'Explore pages and their connections.', 'wiki-health': 'Find broken links, isolated pages, and missing indices.', 'wiki-indices': 'View and rebuild the map of your wiki.',
     synonyms: 'Connect specialist terms and their everyday equivalents.', 'retrieval-profiles': 'Define the vocabulary and context of your organisation.',
     'analysis-settings': 'Choose which changes receive deeper analysis.', 'autowiki-settings': 'Choose how the wiki is compiled for each project.', 'source-acl': 'Review access inherited from connected sources.',

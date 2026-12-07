@@ -11,7 +11,7 @@ import { ProjectManualView } from './ProjectManualView';
 
 afterEach(() => vi.restoreAllMocks());
 
-it('lets an administrator create the handbook from the dedicated Wiki page without an existing manual', async () => {
+it('lets an administrator create a manual from the dedicated Wiki page', async () => {
     useTeamStore.setState({ currentTeam: 'acme' });
     vi.spyOn(adminKbApi, 'projects').mockResolvedValue({ projects: ['operations', 'archive'] });
     const manual = vi.spyOn(kbBrowseApi, 'manual')
@@ -33,7 +33,7 @@ it('lets an administrator create the handbook from the dedicated Wiki page witho
     const user = userEvent.setup();
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
 
-    expect(await screen.findByRole('heading', { name: 'Project handbook' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Project manual' })).toBeVisible();
     expect(manual).not.toHaveBeenCalled();
     await chooseSelectOption(await screen.findByRole('combobox', { name: 'Project' }), 'operations');
     const action = await screen.findByRole('button', { name: 'Create manual' });

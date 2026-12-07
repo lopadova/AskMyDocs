@@ -171,7 +171,7 @@ export const NAV_GROUPS: NavGroup[] = [
             { id: 'wiki-health', label: 'Wiki Health', icon: 'Activity', route: '/app/$teamHash/admin/kb/wiki-health' },
             { id: 'wiki-indices', label: 'Wiki Indices', icon: 'Book', route: '/app/$teamHash/admin/kb/wiki-indices' },
             { id: 'wiki-explorer', label: 'Wiki Explorer', icon: 'Folder', route: '/app/$teamHash/admin/kb/wiki-explorer' },
-            { id: 'project-manual', label: 'Project handbook', icon: 'Book', route: '/app/$teamHash/admin/kb/project-manual' },
+            { id: 'project-manual', label: 'Project manual', icon: 'Book', route: '/app/$teamHash/admin/kb/project-manual' },
             { id: 'autowiki-settings', label: 'Auto-Wiki Settings', icon: 'Sliders', route: '/app/$teamHash/admin/kb/autowiki-settings' },
             { id: 'retrieval-profiles', label: 'Retrieval profiles', icon: 'Brain', route: '/app/$teamHash/admin/kb/retrieval-profiles' },
             { id: 'tabular-reviews', label: 'Tabular Reviews', icon: 'Grid', route: '/app/$teamHash/admin/tabular-reviews' },

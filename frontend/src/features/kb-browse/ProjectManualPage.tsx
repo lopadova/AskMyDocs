@@ -13,7 +13,6 @@ const sectionTitles = {
 
 export interface ProjectManualPageProps {
     project: string;
-    heading?: string;
     projectPicker?: ReactNode;
     manual?: ProjectManual | null;
     loading: boolean;
@@ -24,7 +23,7 @@ export interface ProjectManualPageProps {
     refreshStatus?: 'queued' | 'finished' | 'current' | 'error';
 }
 
-export function ProjectManualPage({ project, heading = 'Project manual', projectPicker, manual, loading, failed, onOpenSource, onRefresh, refreshBusy, refreshStatus }: ProjectManualPageProps) {
+export function ProjectManualPage({ project, projectPicker, manual, loading, failed, onOpenSource, onRefresh, refreshBusy, refreshStatus }: ProjectManualPageProps) {
     const { t, locale } = useUiTranslation();
     const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
 
@@ -38,7 +37,7 @@ export function ProjectManualPage({ project, heading = 'Project manual', project
         <article className="kb-browse-document kb-project-manual" data-testid="project-manual">
             <header className="kb-project-manual-header">
                 <div>
-                    <h1>{t(heading)}</h1>
+                    <h1>{t('Project manual')}</h1>
                     {manual?.updated_at && (
                         <p className="kb-browse-hint">{t('Updated')} <time dateTime={manual.updated_at}>{date.format(new Date(manual.updated_at))}</time></p>
                     )}

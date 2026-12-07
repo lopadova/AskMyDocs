@@ -5,12 +5,13 @@ import { translateUi } from '../../lib/ui-locale';
 
 const admin: NavAccess = { roles: ['admin'], permissions: [], features: {}, hasTenant: true };
 describe('navigation admission and discovery', () => {
-    it('shows the Bignami under the Wiki topic in Administration and finds it in Italian search', () => {
+    it('shows the project manual under the Wiki topic in Administration and finds it in Italian search', () => {
         const hub = NAV_HUBS.find((hub) => hub.id === 'knowledge')!;
         expect(hub.topics.find((topic) => topic.label === 'Wiki')?.items).toContain('project-manual');
         expect(visibleHubItems(hub, admin).map((item) => item.id)).toContain('project-manual');
         expect(visibleHubItems(hub, { ...admin, roles: ['viewer'] }).map((item) => item.id)).not.toContain('project-manual');
-        expect(searchNavigation('bignami', admin, (text) => translateUi(text, 'it')).map((item) => item.id)).toContain('project-manual');
+        expect(translateUi(navItem('project-manual').label, 'it')).toBe('Manuale del progetto');
+        expect(searchNavigation('manuale del progetto', admin, (text) => translateUi(text, 'it')).map((item) => item.id)).toContain('project-manual');
     });
 
     it('makes tenant AI usage discoverable only to tenant administrators', () => {

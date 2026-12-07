@@ -26,7 +26,6 @@ export function ProjectManualView() {
         <>
             <ProjectManualPage
                 {...page}
-                heading="Project handbook"
                 project={project}
                 onOpenSource={(doc) => void navigate({ search: { project, doc }, resetScroll: false })}
                 projectPicker={
