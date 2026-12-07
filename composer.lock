@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "aeae0970c6140f77f1016087a01d2402",
+    "content-hash": "f2fa9cf3c5595daeb43be49e85259710",
     "packages": [
         {
             "name": "agents-full-duplex/laravel-realtime-agent",
@@ -5981,6 +5981,54 @@
             "time": "2026-08-30T14:15:51+00:00"
         },
         {
+            "name": "padosoft/laravel-billing",
+            "version": "dev-main",
+            "source": {
+                "type": "git",
+                "url": "git@github.com:padosoft/laravel-billing.git",
+                "reference": "fd8d58e1e865dda6f4451ec71531770e296d9d9b"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/padosoft/laravel-billing/zipball/fd8d58e1e865dda6f4451ec71531770e296d9d9b",
+                "reference": "fd8d58e1e865dda6f4451ec71531770e296d9d9b",
+                "shasum": ""
+            },
+            "require": {
+                "ext-dom": "*",
+                "illuminate/contracts": "^12.0|^13.0",
+                "illuminate/database": "^12.0|^13.0",
+                "illuminate/http": "^12.0|^13.0",
+                "illuminate/support": "^12.0|^13.0",
+                "laravel/prompts": "^0.3",
+                "php": ">=8.3 <8.6",
+                "stripe/stripe-php": "^21.3"
+            },
+            "default-branch": true,
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Padosoft\\Billing\\BillingServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Padosoft\\Billing\\": "src/"
+                }
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "Reusable Stripe subscriptions, add-ons and billing for Laravel applications",
+            "support": {
+                "source": "https://github.com/padosoft/laravel-billing/tree/main",
+                "issues": "https://github.com/padosoft/laravel-billing/issues"
+            },
+            "time": "2026-11-30T23:28:14+00:00"
+        },
+        {
             "name": "padosoft/laravel-evidence-risk-review",
             "version": "v1.4.1",
             "source": {
@@ -8899,6 +8947,69 @@
                 }
             ],
             "time": "2026-07-03T15:36:01+00:00"
+        },
+        {
+            "name": "stripe/stripe-php",
+            "version": "v21.3.3",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/stripe/stripe-php.git",
+                "reference": "3d52008ffeab02763b02462802393f3d4da2aa51"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/stripe/stripe-php/zipball/3d52008ffeab02763b02462802393f3d4da2aa51",
+                "reference": "3d52008ffeab02763b02462802393f3d4da2aa51",
+                "shasum": ""
+            },
+            "require": {
+                "ext-curl": "*",
+                "ext-json": "*",
+                "ext-mbstring": "*",
+                "php": ">=7.2.0"
+            },
+            "require-dev": {
+                "friendsofphp/php-cs-fixer": "3.94.0",
+                "phpstan/phpstan": "^1.2",
+                "phpunit/phpunit": "^8.0 || ^9.0"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "2.0-dev"
+                }
+            },
+            "autoload": {
+                "files": [
+                    "lib/version_check.php"
+                ],
+                "psr-4": {
+                    "Stripe\\": "lib/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Stripe and contributors",
+                    "homepage": "https://github.com/stripe/stripe-php/contributors"
+                }
+            ],
+            "description": "Stripe PHP Library",
+            "homepage": "https://stripe.com/",
+            "keywords": [
+                "api",
+                "payment processing",
+                "stripe"
+            ],
+            "support": {
+                "issues": "https://github.com/stripe/stripe-php/issues",
+                "source": "https://github.com/stripe/stripe-php/tree/v21.3.3"
+            },
+            "time": "2026-10-27T19:47:35+00:00",
+            "published-time": "2026-10-27T21:11:14+00:00"
         },
         {
             "name": "symfony/clock",
@@ -15090,7 +15201,8 @@
     "aliases": [],
     "minimum-stability": "stable",
     "stability-flags": {
-        "padosoft/askmydocs-connector-api": 10
+        "padosoft/askmydocs-connector-api": 10,
+        "padosoft/laravel-billing": 20
     },
     "prefer-stable": true,
     "prefer-lowest": false,

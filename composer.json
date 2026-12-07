@@ -38,6 +38,7 @@
         "padosoft/laravel-ai-guardrails": "^1.6",
         "padosoft/laravel-ai-guardrails-admin": "^1.0.0",
         "padosoft/laravel-ai-regolo": "^2.0",
+        "padosoft/laravel-billing": "dev-main",
         "padosoft/laravel-evidence-risk-review": "^1.1",
         "padosoft/laravel-evidence-risk-review-admin": "^1.0",
         "padosoft/laravel-flow": "^2.5",
@@ -102,6 +103,11 @@
     "minimum-stability": "stable",
     "prefer-stable": true,
     "repositories": [
+        {
+            "name": "padosoft-billing",
+            "type": "vcs",
+            "url": "https://github.com/padosoft/laravel-billing.git"
+        },
         {
             "type": "package",
             "package": {
@@ -204,13 +210,15 @@
             "@php scripts/composer/patch-api-connector-headers.php",
             "@php scripts/composer/patch-api-connector-structured-responses.php",
             "@php scripts/composer/patch-api-connector-identity-fields.php",
-            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php"
+            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php",
+            "@php scripts/composer/patch-billing-postgres-foreign-key.php"
         ],
         "post-update-cmd": [
             "@php scripts/composer/patch-api-connector-headers.php",
             "@php scripts/composer/patch-api-connector-structured-responses.php",
             "@php scripts/composer/patch-api-connector-identity-fields.php",
-            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php"
+            "@php scripts/composer/patch-agent-sidebar-legacy-sdk.php",
+            "@php scripts/composer/patch-billing-postgres-foreign-key.php"
         ]
     }
 }
