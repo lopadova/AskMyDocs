@@ -58,4 +58,10 @@ For a connection-only test, set `PACT_CLIENT_DIAGNOSTIC=true` before connecting,
 
 The chat contract sends a question to the existing AskMyDocs agent. It can search the project's knowledge base and consult authorized HTTP GET/HEAD routes, Freshdesk reads and MCP connector tools classified as read-only and idempotent. The worker returns the answer and sources, can ask for a clarification or budget confirmation, and checks the current authorization before work and result delivery. Conversation access through the PACT reader remains denied by default.
 
+### Progressive research
+
+Send `GetTask` with the `AskMyDocs-Research-After: 0` header to read research updates while the task is working. The response includes the extension `https://askmydocs.ai/pact/research/v1` under task `metadata`. It contains `progress` (`total`, `running`, `completed`, `failed`) and ordered `updates`. Each result can include the source, citations and approved structured fields. Pass the returned `cursor` as the next header value to receive only newer updates. When `has_more` is true, fetch the next page immediately. The standard task status and final artifact are available as before.
+
+To ask another question in the same AskMyDocs conversation, send a new `SendMessage` with its own idempotency key and put `{"previous_task_id": "<prior PACT task ID>"}` under the same extension in `message.metadata`. The earlier task can still be working. Each task exposes its own updates and keeps its own lifecycle. Both tasks must belong to the same active connection. The session and research queues described above let a new question be processed while research is running.
+
 To revoke a connection, run `php artisan pact:disconnect CONNECTION_ID --user=PACT_SUBJECT_ID`. Use the subject stored as `pact_connections.user_id`, which identifies the authorized AskMyDocs user and project in `pact_client_subjects`. The PACT worker sends the revocation to the master.
