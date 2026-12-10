@@ -228,9 +228,10 @@ final readonly class ToolContinuation
             (new AgentBudgetTracker($agent))->recordResult((int) $locked->physical_requests, strlen(json_encode($safe, JSON_THROW_ON_ERROR)), $success);
             app(AgentEventPublisher::class)->publish($agent, $success ? 'tool.completed' : 'tool.failed', $success ? 'tool.completed' : 'tool.failed',
                 ['tool' => $toolDefinition->displayName], ['tool' => $toolDefinition->name,
-                    'action_id' => $handoff['action_id'], 'tool_run_id' => $tool->id,
+                    'action_id' => $handoff['action_id'], 'tool_run_id' => $tool->id, 'execution_id' => $execution->id,
                     ...$success ? AgentResearchProgress::resultDetails($toolDefinition, $safe) : [],
                 ] + AgentResearchProgress::toolDetails($toolDefinition));
+            app(\App\Agent\AgentResearchResults::class)->publish($agent, $execution, $evidence, ['tool_display_name' => $toolDefinition->displayName]);
             foreach ($finishedWaves as $finishedWave) { app(AgentEventPublisher::class)->publish($agent, 'wave.completed', data: $finishedWave); }
             if (! $ready) {
                 $locked->forceFill(['resumed_at' => now()])->save();

@@ -52,7 +52,7 @@ final readonly class AgentRunControl
 
         $this->events->publish($updated, 'run.cancelled', 'run.cancelled', canCancel: false);
         if ($updated->usesConcurrentSession()) {
-            // An executing collector releases the slot from its own finally block.
+            // An executing collector recovers legacy waiting turns from its finally block.
             $this->executionLock($updated)->get(fn () => app(AgentSessionResearch::class)->startNext($updated));
         }
 

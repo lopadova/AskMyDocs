@@ -334,7 +334,9 @@ export class AgentChatSession {
                     const turnEvents = [...events.filter((item) => item.run_id === event.run_id), event];
                     return { events: [...others, ...turnEvents], messages: retainActivity(messages, turnEvents) };
                 });
-                if (event.type === 'research.queued' && event.data.interim_reply === true) void this.refreshSessionHistory();
+                if (event.type === 'research.result' || (event.type === 'research.queued' && event.data.interim_reply === true)) {
+                    void this.refreshSessionHistory();
+                }
             },
         }).then((result) => {
             if (controller.signal.aborted) return;
@@ -403,7 +405,11 @@ export class AgentChatSession {
             initialSequence: this.sequence,
             signal: controller.signal,
             open: (after, signal) => this.fetchEvents(run.events_url, after, signal),
-            onEvent: (event) => { if (!this.disposed && generation === this.generation) this.recordEvent(event); },
+            onEvent: (event) => {
+                if (this.disposed || generation !== this.generation) return;
+                this.recordEvent(event);
+                if (event.type === 'research.result') void this.refreshSessionHistory();
+            },
             waitForUpdate: (signal, afterSequence) => waitForAgentUpdate(run.run_id, signal, afterSequence),
         });
         await this.settle(result, generation, options);

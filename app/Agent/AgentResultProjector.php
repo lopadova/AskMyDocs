@@ -12,20 +12,20 @@ use App\Models\WidgetSessionStep;
 use App\Services\Widget\WidgetPiiMasker;
 use Illuminate\Support\Facades\DB;
 
-/** Materializes terminal AgentRun results onto their channel's durable history. */
+/** Materializes AgentRun answers and interim messages onto their channel's durable history. */
 final class AgentResultProjector
 {
     public function __construct(private readonly WidgetPiiMasker $masker) {}
 
-    public function project(AgentRun $run, AgentAnswer $answer, bool $interim = false): void
+    public function project(AgentRun $run, AgentAnswer $answer, bool $interim = false): ?Message
     {
         if ($run->channel === 'widget') {
             $this->projectWidget($run, $answer);
 
-            return;
+            return null;
         }
         if ($run->channel !== 'chat' || $run->conversation_id === null) {
-            return;
+            return null;
         }
 
         $conversation = Conversation::query()
@@ -46,7 +46,7 @@ final class AgentResultProjector
             'refusal_reason' => $answer->completeness === 'insufficient' ? 'insufficient_data' : null,
             'metadata' => [
                 'agent_run_id' => $run->run_id,
-                ...$run->usesConcurrentSession() ? ['reply_to_user_message_id' => data_get($run->input_json, 'user_message_id')] : [],
+                ...($interim || $run->usesConcurrentSession()) ? ['reply_to_user_message_id' => data_get($run->input_json, 'user_message_id')] : [],
                 ...$interim ? ['session_interim' => true] : [],
                 'provider' => $fromMemory || in_array($answer->grounding['status'] ?? '', ['provenance', 'conversational', 'host_verified'], true) ? 'server' : 'agent',
                 'model' => $fromMemory ? 'verified-session-memory' : match ($answer->grounding['status'] ?? '') {
@@ -77,12 +77,11 @@ final class AgentResultProjector
             ],
             'created_at' => now(),
         ];
-        if ($interim) {
-            $conversation->messages()->create($attributes);
-        } else {
-            Message::query()->firstOrCreate(['agent_run_id' => $run->id], $attributes);
-        }
+        $message = $interim ? $conversation->messages()->create($attributes)
+            : Message::query()->firstOrCreate(['agent_run_id' => $run->id], $attributes);
         $conversation->touch();
+
+        return $message;
     }
 
     /**

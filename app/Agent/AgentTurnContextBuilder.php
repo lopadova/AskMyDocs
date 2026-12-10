@@ -26,6 +26,7 @@ final readonly class AgentTurnContextBuilder
             return $dialogue === [] ? [] : ['reasoning' => ['dialogue' => $dialogue],
                 'original_question_context' => ['dialogue' => $dialogue]];
         }
+        $pending = $this->pendingResearch($run);
         $memory = app(\App\Services\Chat\Reasoning\ConversationReasoning::class);
         $owner = $memory->runOwner($run);
         if ($memory->enabled() && $owner !== null) {
@@ -39,6 +40,7 @@ final readonly class AgentTurnContextBuilder
                 array_flip(['dialogue', 'known_identifiers', 'verified_relations', 'references', 'objective'])),
                 'reasoning' => $owner->project_key === $run->project_key && data_get($run->result_json, 'question_understanding.available') !== false
                 ? ($run->usesConcurrentSession() ? $before : $memory->context($owner, $run->user, $filters, null, array_keys($tools))) : [],
+                ...$pending === [] ? [] : ['pending_research' => $pending],
                 'current_selection' => array_intersect_key((array) data_get($run->input_json, 'selection.record', []),
                     array_flip(['id', 'code', 'trackingCode', 'sku', 'orderNumber', 'customerCode', 'productCode']))];
         }
@@ -95,9 +97,28 @@ final readonly class AgentTurnContextBuilder
         return $this->redactor->redact($this->masker->maskArray(array_filter([
             'conversation_messages' => $messages,
             'previous_runs' => $previousRuns,
+            'pending_research' => $pending,
             'current_selection' => data_get($run->input_json, 'selection'),
             'mcp_app' => $mcpAppContext,
         ], static fn (mixed $value): bool => $value !== null && $value !== [] && $value !== '')) ?? []);
+    }
+
+    /** @return list<array{question:string, pending_sources:list<string>}> */
+    private function pendingResearch(AgentRun $run): array
+    {
+        if (! $run->usesConcurrentSession()) {
+            return [];
+        }
+
+        return AgentRun::query()->forTenant($run->tenant_id)->where('conversation_id', $run->conversation_id)
+            ->where('user_id', $run->user_id)->where('project_key', $run->project_key)->where('id', '<', $run->id)
+            ->whereNull('input_json->research_parent_id')->whereIn('status', [AgentRun::STATUS_QUEUED, AgentRun::STATUS_RUNNING,
+                AgentRun::STATUS_WAITING_API_TOOL, AgentRun::STATUS_AWAITING_CONFIRMATION, AgentRun::STATUS_WAITING_MCP_TASK])
+            ->with(['toolExecutions' => fn ($query) => $query->where('status', 'running')->select('id', 'agent_run_id', 'tool_name')])
+            ->latest('id')->limit(6)->get(['id', 'input_json'])->map(fn (AgentRun $pending): array => [
+                'question' => $this->masker->maskString(mb_substr((string) data_get($pending->input_json, 'question'), 0, 500)),
+                'pending_sources' => $pending->toolExecutions->pluck('tool_name')->unique()->take(8)->values()->all(),
+            ])->all();
     }
 
     /** @param array<string,mixed> $tool @return array<string,mixed> */
