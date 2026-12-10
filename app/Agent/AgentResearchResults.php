@@ -24,7 +24,8 @@ final readonly class AgentResearchResults
     public function publish(AgentRun $run, AgentToolExecution $execution, AgentEvidenceEnvelope $evidence, array $observation): void
     {
         if (! $run->usesSessionEvidence() || $run->conversation_id === null || $run->isTerminal()
-            || isset($run->result_json[AgentProgressiveOrders::STATE])) {
+            || isset($run->result_json[AgentProgressiveOrders::STATE])
+            || (! data_get($run->input_json, 'web_text_turn') && ! is_string(data_get($run->input_json, 'pact_client_task_id')))) {
             return;
         }
 
