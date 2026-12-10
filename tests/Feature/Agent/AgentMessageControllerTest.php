@@ -282,7 +282,7 @@ final class AgentMessageControllerTest extends TestCase
                 config(['queue.default' => 'redis']);
                 app(AgentRunDeadline::class)->within($run, now(), 120, fn () => app(AgentRunHandler::class)->handle($run));
                 $this->assertSame(AgentRun::STATUS_QUEUED, $run->fresh()->status);
-                $this->assertSame(1, $conversation->messages()->where('role', 'assistant')->count());
+                $this->assertSame(1, $conversation->messages()->whereNotNull('agent_run_id')->count());
                 $this->assertSame(0, $run->toolExecutions()->count());
                 $this->assertCount(2, Queue::pushed(ExecuteAgentRunJob::class, fn (ExecuteAgentRunJob $job): bool => $job->agentRunId === $run->id));
             }
@@ -296,7 +296,7 @@ final class AgentMessageControllerTest extends TestCase
         }
 
         $this->assertSame($shouldRetry || $searchMissing ? [...$questions, $questions[1]] : $questions, $synthesized);
-        $this->assertSame([$pages[0], $secondAnswer], $conversation->messages()->where('role', 'assistant')->orderBy('id')->pluck('content')->all());
+        $this->assertSame([$pages[0], $secondAnswer], $conversation->messages()->whereNotNull('agent_run_id')->orderBy('id')->pluck('content')->all());
     }
 
     public static function queuedQuestionCoverage(): array
@@ -305,7 +305,7 @@ final class AgentMessageControllerTest extends TestCase
     }
 
     #[DataProvider('queuedQuestionCoverage')]
-    public function test_session_answers_from_retained_evidence_while_research_waits_in_order(bool $fieldIncluded): void
+    public function test_session_accepts_multiple_research_turns_and_reuses_arriving_evidence(bool $fieldIncluded): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => true, 'agent.waves.enabled' => true, 'reasoning.enabled' => true,
@@ -420,13 +420,14 @@ final class AgentMessageControllerTest extends TestCase
         $queued = $send(2);
         $covered = $send(3);
         $work($queued);
-        $this->assertSame('waiting', $phase($queued), 'An older assessment retains priority.');
+        $this->assertSame('reassess', $phase($queued), 'A preceding turn does not reserve the research lane.');
         $work($partial);
         $this->assertSame('reassess', $phase($partial));
         $work($partial);
         $this->assertSame('active', $phase($partial));
         $this->assertSame($queries[0], end($searches));
-        $preview = $conversation->messages()->where('metadata->session_interim', true)->sole();
+        $preview = $conversation->messages()->where('metadata->session_interim', true)
+            ->where('metadata->agent_run_id', $partial->run_id)->sole();
         $this->assertSame('research.queued_after_partial', $partial->events()->where('type', 'research.queued')->sole()->message_key);
         $this->assertStringContainsString($facts[0], $preview->content);
         $this->assertSame(data_get($partial->input_json, 'user_message_id'), data_get($preview->metadata, 'reply_to_user_message_id'));
@@ -440,15 +441,17 @@ final class AgentMessageControllerTest extends TestCase
 
         $work($partial);
         $this->assertSame('ready', $phase($partial));
-        $this->assertSame('waiting', $phase($queued));
+        $this->assertSame('reassess', $phase($queued));
         $this->assertFalse($conversation->messages()->where('agent_run_id', $partial->id)->exists());
+        if (! $fieldIncluded) {
+            $work($queued);
+            $this->assertSame('active', $phase($queued), 'The second lookup starts while the first answer is still pending.');
+        }
         $work($partial);
         $this->assertStringContainsString($facts[1], $conversation->messages()->where('agent_run_id', $partial->id)->sole()->content);
-        $this->assertSame('reassess', $phase($queued));
         $work($queued);
         if (! $fieldIncluded) {
-            $this->assertSame('active', $phase($queued));
-            $work($queued);
+            $this->assertSame('ready', $phase($queued));
             $work($queued);
         }
         $this->assertTrue($queued->fresh()->isTerminal());
@@ -456,8 +459,9 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($fieldIncluded ? 0 : 1, $queued->toolExecutions()->count());
         $this->assertSame($facts[2], $conversation->messages()->where('agent_run_id', $queued->id)->sole()->content);
         $this->assertSame($fieldIncluded ? array_slice($queries, 0, 2) : $queries, $searches);
-        $this->assertSame([[0, false], [2, true], [1, true], [1, true], [3, true], [1, false], [2, true],
-            ...$fieldIncluded ? [] : [[2, false]]], $answers);
+        $this->assertSame($fieldIncluded
+            ? [[0, false], [2, true], [1, true], [1, true], [3, true], [1, false], [2, true]]
+            : [[0, false], [2, true], [1, true], [1, true], [3, true], [2, true], [1, false], [2, false]], $answers);
     }
 
     public function test_an_explicit_depth_is_persisted_on_the_run(): void

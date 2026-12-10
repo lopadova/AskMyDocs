@@ -10,6 +10,7 @@ use App\Agent\AgentLoopOutcome;
 use App\Agent\AgentPostResearchResolution;
 use App\Agent\AgentProgressiveOrders;
 use App\Agent\AgentResearchProgress;
+use App\Agent\AgentResearchResults;
 use App\Agent\AgentRunControl;
 use App\Agent\AgentRunDeadline;
 use App\Agent\AgentTwoCallSearch;
@@ -27,6 +28,7 @@ use App\Agent\Planning\AgentPlanParser;
 use App\Agent\Planning\AgentPlanValidationException;
 use App\Agent\Tools\AgentToolActionResult;
 use App\Agent\Tools\AgentToolFailure;
+use App\ApiTools\Models\ApiToolRun;
 use App\ApiTools\ToolContinuation;
 use App\Models\AgentRun;
 use App\Services\Chat\Reasoning\PromptConversationContext;
@@ -358,6 +360,13 @@ final class AgentWaveCoordinator
                 $item = $ready[$id];
                 $adopted[$id] = true;
                 if (! $observation instanceof AgentToolActionResult) {
+                    // The process may have registered a durable tool before its transport failed.
+                    $toolRunId = $this->registeredTools($run)[$item['execution']->id] ?? null;
+                    if ($toolRunId !== null) {
+                        $pending[] = [$toolRunId, $item];
+
+                        return;
+                    }
                     // A dead process may have sent its request already: charge its
                     // reserved allowance conservatively instead of permitting overspend.
                     $code = $observation instanceof ResearchFailure && str_contains($observation->reason, 'timeout') ? 'wave_timeout' : 'wave_task_failed';
@@ -417,7 +426,9 @@ final class AgentWaveCoordinator
                         $interactions[] = ['reason' => $observation->stopReason, 'interaction' => $observation->stats['mcp'] ?? []];
                     }
                     $this->saveBarriers($run, $interactions, $confirmation);
-                    $this->checkpoint($run, $evidence, $completed, $results);
+                    $this->checkpoint($run, $evidence, $completed, $results, publishEvidence: $observation->successful());
+                    app(AgentResearchResults::class)->publish($run, $execution, $evidence,
+                        ['tool_display_name' => $tool->displayName, ...array_intersect_key($body, ['documents' => true])]);
                     $orders?->publishObservation($run, $execution->id, $completed);
                 });
             };
@@ -427,16 +438,12 @@ final class AgentWaveCoordinator
                 foreach ($batches as $batch) {
                     $this->control->ensureActive($run);
                     $observations += $this->executor->run($batch, diagnostics: $this->diagnostics->observer($run), timeoutSeconds: $waveTimeout,
-                        onResult: $orders === null ? null : $adopt);
+                        onResult: $run->usesSessionEvidence() ? $adopt : null);
                 }
                 return $observations;
             }, ['operation' => 'parallel_wave', 'concurrency' => AgentWaveExecutor::concurrency()]);
             $this->control->ensureActive($run);
-            $registered = [];
-            foreach (array_keys((array) data_get($run->fresh()->result_json, 'pending_api_tools', [])) as $toolRunId) {
-                $toolRun = \App\ApiTools\Models\ApiToolRun::query()->forTenant($run->tenant_id)->find($toolRunId);
-                if ($toolRun !== null) $registered[data_get($toolRun->continuation, 'execution_id')] = $toolRunId;
-            }
+            $registered = $this->registeredTools($run);
             foreach ($ready as $id => $item) {
                 if (isset($adopted[$id])) continue;
                 $observation = $observations[$id] ?? new ResearchFailure('wave_result_missing');
@@ -703,15 +710,29 @@ final class AgentWaveCoordinator
         return new AgentLoopOutcome('awaiting_confirmation', $evidence, $completed, $reason);
     }
 
-    private function checkpoint(AgentRun $run, AgentEvidenceEnvelope $evidence, array $completed, array $results): void
+    private function checkpoint(AgentRun $run, AgentEvidenceEnvelope $evidence, array $completed, array $results, bool $publishEvidence = false): void
     {
-        DB::transaction(function () use ($run, $evidence, $completed, $results): void {
+        DB::transaction(function () use ($run, $evidence, $completed, $results, $publishEvidence): void {
             $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($run->id);
             $this->control->ensureActive($locked);
-            $run->forceFill(['result_json' => [...(array) $locked->result_json, 'phase' => 'collection', 'retrieval_completed' => true,
+            $state = [...(array) $locked->result_json, 'phase' => 'collection', 'retrieval_completed' => true,
                 'evidence' => $evidence->jsonSerialize(), 'completed_actions' => $this->masker->maskArray($completed) ?? [],
-                'action_results' => $this->masker->maskArray($results) ?? []]])->save();
+                'action_results' => $this->masker->maskArray($results) ?? []];
+            if ($publishEvidence && $run->usesConcurrentSession()) {
+                $state['session_research']['published_evidence'] = $state['evidence'];
+            }
+            $run->forceFill(['result_json' => $state])->save();
         });
+    }
+
+    /** @return array<int,string> */
+    private function registeredTools(AgentRun $run): array
+    {
+        $ids = array_keys((array) data_get($run->fresh()?->result_json, 'pending_api_tools', []));
+
+        return ApiToolRun::query()->forTenant($run->tenant_id)->whereKey($ids)->get()->mapWithKeys(
+            fn (ApiToolRun $tool): array => [(int) data_get($tool->continuation, 'execution_id') => $tool->id],
+        )->all();
     }
 
     private function saveWave(AgentRun $run, array $wave): void

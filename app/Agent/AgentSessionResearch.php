@@ -10,11 +10,10 @@ use App\Agent\Evidence\AgentEvidenceEnvelope;
 use App\Agent\Evidence\AgentEvidenceFactory;
 use App\Agent\Evidence\AgentSessionEvidence;
 use App\Models\AgentRun;
-use App\Models\Conversation;
 use App\Services\Chat\QuestionUnderstanding;
 use Illuminate\Support\Facades\DB;
 
-/** Owns source collection and the FIFO of research requests for a text session. */
+/** Owns the handoff between conversation workers and source collection. */
 final readonly class AgentSessionResearch
 {
     public function __construct(
@@ -45,11 +44,11 @@ final readonly class AgentSessionResearch
             $showPartial = ! $alreadyShown && $answer?->hasUsefulInterimAnswer();
             $state['retrieval_completed'] = true;
             $state['evidence'] = $outcome->evidence->jsonSerialize();
-            $state['session_research'] = ['state' => $firstRequest ? 'waiting' : 'active', 'interim_sent' => $alreadyShown || $showPartial];
+            $state['session_research'] = ['state' => $firstRequest ? 'reassess' : 'active', 'interim_sent' => $alreadyShown || $showPartial];
+            $state['research_continuation'] = true;
             if (! $firstRequest) {
                 $state['session_research']['depth_floor'] = $depthFloor;
                 $state['session_research']['baseline'] = $this->sourceHashes($outcome->evidence);
-                $state['research_continuation'] = true;
                 if ($stage === 'ready') {
                     // Other questions can read the completed collection while this
                     // turn researches its remaining gap.
@@ -76,39 +75,27 @@ final readonly class AgentSessionResearch
         if (! $run->usesConcurrentSession()) {
             return;
         }
-        $next = DB::transaction(function () use ($run): ?AgentRun {
-            $conversation = Conversation::query()->forTenant($run->tenant_id)->where('user_id', $run->user_id)
-                ->lockForUpdate()->find($run->conversation_id, ['id']);
-            if ($conversation === null) {
-                return null;
-            }
-            $pending = AgentRun::query()->forTenant($run->tenant_id)->where('conversation_id', $run->conversation_id)
+        // Recover turns persisted as waiting by workers from the previous release.
+        $waiting = AgentRun::query()->forTenant($run->tenant_id)->where('conversation_id', $run->conversation_id)
                 ->where('user_id', $run->user_id)
                 ->where('input_json->concurrent_session', true)
-                ->whereNotIn('status', [AgentRun::STATUS_COMPLETED, AgentRun::STATUS_PARTIAL, AgentRun::STATUS_CANCELLED, AgentRun::STATUS_FAILED]);
-            if ((clone $pending)->whereIn('result_json->session_research->state', ['reassess', 'active', 'ready'])->exists()) {
-                return null;
-            }
-            // An older turn still checking the session may need the first research slot.
-            $candidate = $pending->where(fn ($query) => $query->whereNull('result_json->session_research->state')
-                ->orWhere('result_json->session_research->state', 'waiting'))->orderBy('id')
-                ->first(['id', 'result_json->session_research->state as research_state']);
-            if ($candidate?->research_state !== 'waiting') {
-                return null;
-            }
-            $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->findOrFail($candidate->id);
-            if ($locked->isTerminal()) {
-                return null;
-            }
-            $state = $locked->result_json;
-            $state['session_research']['state'] = 'reassess';
-            $locked->forceFill(['result_json' => $state])->save();
+                ->where('status', AgentRun::STATUS_QUEUED)
+                ->where('result_json->session_research->state', 'waiting')->pluck('id');
+        foreach ($waiting as $id) {
+            $next = DB::transaction(function () use ($run, $id): ?AgentRun {
+                $locked = AgentRun::query()->forTenant($run->tenant_id)->lockForUpdate()->find($id);
+                if ($locked?->status !== AgentRun::STATUS_QUEUED || $locked->sessionStage() !== 'waiting') {
+                    return null;
+                }
+                $state = $locked->result_json;
+                $state['session_research']['state'] = 'reassess';
+                $locked->forceFill(['result_json' => $state])->save();
 
-            return $locked;
-        }, 3);
-
-        if ($next !== null && ! $this->enqueue($next)) {
-            $this->startNext($next);
+                return $locked;
+            }, 3);
+            if ($next !== null) {
+                $this->enqueue($next);
+            }
         }
     }
 
@@ -138,8 +125,7 @@ final readonly class AgentSessionResearch
             return new AgentLoopOutcome('request_research', $this->evidence->empty(), []);
         }
 
-        // No collection has started for this turn. Rebuild from the latest
-        // authorized session sources, including the preceding FIFO owner's result.
+        // No collection has started for this turn. Rebuild from the latest authorized session sources.
         $evidence = $this->evidence->empty();
         $original = app(AgentEvidenceAccess::class)->current($run, $context, (array) data_get($run->result_json, 'evidence', []));
         $retained = $this->retainedEvidence->load($run, $context);

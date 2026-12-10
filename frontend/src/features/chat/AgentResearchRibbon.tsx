@@ -49,6 +49,10 @@ export function AgentResearchRibbon({
     const start = Math.max(0, end - capacity);
     const visible = rows.slice(start, end);
     const status = researchStatus(rows.at(-1), events, state, locale);
+    const started = events.filter((event) => event.type === 'tool.started').length;
+    const running = Math.min(started, pendingCalls(events).length);
+    const progress = italian ? `${started - running} su ${started} concluse · ${running} in corso`
+        : `${started - running} of ${started} finished · ${running} in progress`;
     const showStatus = !answered;
     const canCancel = state === 'active' && latest?.can_cancel !== false && onCancel;
 
@@ -98,6 +102,7 @@ export function AgentResearchRibbon({
                         <span className="agent-research-pulse" aria-hidden="true" />
                         <span className="agent-research-status-text" key={status}>{status}</span>
                     </div>
+                    {state === 'active' && started > 0 && <span className="agent-research-count" aria-live="polite">{progress}</span>}
                     {canCancel && (
                         <Button variant="quiet" size="sm" iconOnly aria-label={cancelLabel} title={cancelLabel}
                             data-testid="agent-activity-cancel" onClick={onCancel}>
