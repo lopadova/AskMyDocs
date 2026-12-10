@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Pact\Native;
 
 use App\Models\AgentRun;
+use Pact\Pact;
 use PactLaravel\Models\Connection;
 use PactLaravel\Models\Member;
 use PactLaravel\Models\Task;
@@ -22,6 +23,16 @@ final class TaskAccess
             ...($task->checkpoint ?? []),
             'askmydocs_connection_generation' => (int) ($connection?->metadata['generation'] ?? 0),
         ];
+        $extension = request()->json('params.message.metadata')[ResearchUpdates::URI] ?? null;
+        $previousId = $extension['previous_task_id'] ?? null;
+        if ($previousId !== null) {
+            Pact::ensure(is_string($previousId) && $connection !== null, 'QUESTION_CONTEXT', 'Invalid research conversation');
+            $previous = Task::query()->where('connection_id', $connection->id)->where('user_id', $task->user_id)
+                ->where('federation_id', $task->federation_id)->find($previousId);
+            Pact::ensure($previous !== null && $this->permits($previous), 'QUESTION_CONTEXT', 'Research conversation unavailable');
+            $task->checkpoint = [...$task->checkpoint,
+                'askmydocs_research_root' => $previous->checkpoint['askmydocs_research_root'] ?? $previous->id];
+        }
     }
 
     public function permits(Task $task): bool

@@ -8,6 +8,7 @@ use App\Agent\AgentExecutionContext;
 use App\Agent\AgentEventPublisher;
 use App\Agent\AgentSessionWorkers;
 use App\Agent\Budget\AgentBudgetTracker;
+use App\Agent\Evidence\AgentEvidenceFactory;
 use App\Agent\Tools\AgentServerToolRunner;
 use App\Agent\Tools\AgentToolRegistry;
 use App\Ai\AiManager;
@@ -23,6 +24,7 @@ use App\Pact\Native\ChatHandler;
 use App\Pact\Native\ClientServiceProvider;
 use App\Pact\Native\ConsentScope;
 use App\Pact\Native\PendingConsent;
+use App\Pact\Native\ResearchUpdates;
 use App\Pact\Native\Subject;
 use App\Pact\Native\SubjectResolver;
 use App\Pact\Native\TaskAccess;
@@ -44,6 +46,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\ResourceServer;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use Mockery;
 use Pact\Pact;
@@ -55,6 +58,7 @@ use PactLaravel\Models\OAuthClient;
 use PactLaravel\Models\Task;
 use PactLaravel\PactServiceProvider;
 use PactLaravel\Runtime\ExecuteTaskJob;
+use PactLaravel\Runtime\Routes as PactRoutes;
 use PactLaravel\Runtime\TaskService;
 use PactLaravel\Runtime\Worker;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -430,6 +434,67 @@ final class NativeClientTest extends TestCase
         $this->assertDatabaseEmpty('jobs');
     }
 
+    public function test_pact_peer_reads_each_result_and_can_submit_a_follow_up_while_work_is_pending(): void
+    {
+        config(['agent.waves.enabled' => true, 'agent.concurrent_session' => true, 'agent.verify_session_workers' => false,
+            'connector-api.ssrf.resolve_dns' => false]);
+        PactRoutes::register($this->app['router']);
+        $subject = $this->subject();
+        $connection = $this->connection($subject);
+        $client = OAuthClient::query()->create(['oauth_client_id' => (string) Str::uuid(),
+            'master_url' => $connection->remote_url, 'callback_url' => $connection->remote_url.'/callback']);
+        $oauth = Mockery::mock(ResourceServer::class);
+        $oauth->shouldReceive('validateAuthenticatedRequest')->andReturnUsing(fn (ServerRequestInterface $request) => $request
+            ->withAttribute('oauth_client_id', $client->oauth_client_id)->withAttribute('oauth_user_id', (string) $subject->id)
+            ->withAttribute('oauth_access_token_id', 'fixture-access-token'));
+        $this->app->instance(ResourceServer::class, $oauth);
+
+        $endpoint = '/'.trim((string) config('pact.prefix', 'pact'), '/').'/agents/'.$connection->member_id.'/a2a';
+        $headers = ['A2A-Version' => '1.0', 'A2A-Extensions' => Pact::CORE_URI];
+        $coordinator = ['endpoint' => 'https://master.test/pact/mcp', 'federation_id' => $connection->federation_id, 'member_id' => $connection->member_id];
+        $task = $this->submit($connection, ['message' => 'Find the order and supporting documents.', 'coordinator' => $coordinator]);
+        $handler = app(ChatHandler::class);
+        $start = fn (Task $task) => $handler->handle(new AgentContext($task->id, $task->user_id, $task->checkpoint['input'],
+            $task->checkpoint, federationId: $task->federation_id, invocationId: 'invocation-'.$task->id));
+        $this->assertSame('waiting', $start($task)->state);
+        $run = AgentRun::query()->forTenant($subject->tenant_id)->sole();
+        $run->update(['status' => AgentRun::STATUS_RUNNING]);
+        $context = AgentExecutionContext::fromRun($run);
+        $context->activate();
+        $route = $this->apiRoute($subject, 'api_orders', 'GET');
+        $definition = app(AgentToolRegistry::class)->forResearch($run, $context)['api_orders'];
+        Http::fake(['api.example.test/*' => Http::response(['data' => [['id' => 'ORD-1042', 'status' => 'shipped', 'password' => 'hidden']]])]);
+        $result = app(AgentServerToolRunner::class)->execute($definition, [], $context, $run, new AgentBudgetTracker($run));
+        $this->assertSame('shipped', data_get($result->body, 'data.0.status'), json_encode($result->body, JSON_THROW_ON_ERROR));
+        $api = $run->toolExecutions()->create(['logical_index' => 1, 'tool_name' => 'api_orders', 'tool_kind' => 'api',
+            'api_route_id' => $route->id, 'result_meta_json' => ['result' => $result->body], 'status' => 'completed', 'physical_request_count' => 1]);
+        $run->toolExecutions()->create(['logical_index' => 2, 'tool_name' => 'search_knowledge_base', 'tool_kind' => 'knowledge', 'status' => 'running']);
+        $evidence = app(AgentEvidenceFactory::class)->empty();
+        $evidence->addToolResult($definition, [], $result->body, $api->id);
+        app(\App\Agent\AgentResearchResults::class)->publish($run, $api, $evidence, ['tool_display_name' => 'Orders']);
+
+        $get = fn (int $cursor) => $this->postJson($endpoint, ['jsonrpc' => '2.0', 'id' => 'read', 'method' => 'GetTask',
+            'params' => ['id' => $task->id]], $headers + ['AskMyDocs-Research-After' => (string) $cursor])->assertOk()->json('result');
+        $snapshot = $get(0);
+        $this->assertSame('TASK_STATE_WORKING', $snapshot['status']['state']);
+        $research = $snapshot['metadata'][ResearchUpdates::URI];
+        $this->assertSame(['total' => 2, 'running' => 1, 'completed' => 1, 'failed' => 0], $research['progress']);
+        $this->assertSame('shipped', data_get($research, 'updates.0.data.records.0.status'), json_encode($research, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('password', json_encode($research, JSON_THROW_ON_ERROR));
+        $this->assertStringContainsString('shipped', Message::query()->findOrFail($research['updates'][0]['data']['message_id'])->content);
+        $this->assertSame([], $get($research['cursor'])['metadata'][ResearchUpdates::URI]['updates']);
+
+        $followUp = $this->postJson($endpoint, ['jsonrpc' => '2.0', 'id' => 'next', 'method' => 'SendMessage', 'params' => ['message' => [
+            'role' => 'ROLE_USER', 'messageId' => 'follow-up', 'parts' => [['data' => ['message' => 'Who is the customer?', 'coordinator' => $coordinator]]],
+            'metadata' => [Pact::CORE_URI => $this->metadata('follow-up'), ResearchUpdates::URI => ['previous_task_id' => $task->id]],
+        ]]], $headers)->assertOk();
+        $followUpTask = Task::query()->findOrFail($followUp->json('result.task.id'));
+        $this->assertSame('waiting', $start($followUpTask)->state);
+        $next = AgentRun::query()->forTenant($subject->tenant_id)->where('id', '>', $run->id)->sole();
+        $this->assertSame($run->conversation_id, $next->conversation_id);
+        $this->assertSame(AgentRun::STATUS_RUNNING, $run->fresh()->status);
+    }
+
     #[DataProvider('sharedQueues')]
     public function test_a_new_task_uses_the_shared_queue_after_commit(bool $sessionWorkers, string $queue, ?string $stage): void
     {
@@ -607,8 +672,7 @@ final class NativeClientTest extends TestCase
         ]);
         $this->assertTrue(app(Worker::class)->workOnce());
         $run = AgentRun::query()->forTenant($subject->tenant_id)->sole();
-        $context = new AgentExecutionContext($run->run_id, $run->tenant_id, $run->project_key, $run->channel,
-            $run->actor_type, $run->actor_id, $run->locale, $run->timezone);
+        $context = AgentExecutionContext::fromRun($run);
         $context->activate();
         $read = $this->apiRoute($subject, 'read_manuals', 'GET');
         $this->apiRoute($subject, 'edit_manuals', 'POST');
