@@ -15,7 +15,7 @@ final readonly class ResearchUpdates
 
     public function __construct(private TaskAccess $access) {}
 
-    public function read(Task $task, int $after): ?array
+    public function read(Task $task, ?int $after): ?array
     {
         $subject = app(SubjectResolver::class)->find((string) $task->user_id);
         if ($subject === null || ! $this->access->permits($task)) {
@@ -26,8 +26,10 @@ final readonly class ResearchUpdates
             ->where('project_key', $subject->project_key)->where('input_json->pact_client_task_id', $task->id)
             ->whereNull('input_json->research_parent_id')->pluck('id');
         $pageSize = 25;
-        $events = AgentRunEvent::query()->whereIn('agent_run_id', $runs)->where('id', '>', $after)
-            ->whereIn('type', ['research.queued', 'research.result', 'research.findings'])->orderBy('id')->limit($pageSize + 1)->get();
+        $query = AgentRunEvent::query()->whereIn('agent_run_id', $runs)
+            ->whereIn('type', ['research.queued', 'research.result', 'research.findings']);
+        $events = $after === null ? $query->latest('id')->limit($pageSize)->get()->reverse()
+            : $query->where('id', '>', $after)->orderBy('id')->limit($pageSize + 1)->get();
         $page = $events->take($pageSize);
         $statuses = AgentToolExecution::query()->whereIn('agent_run_id', $runs)->whereIn('status', ['running', 'completed', 'failed'])
             ->selectRaw('status, count(*) as amount')->groupBy('status')->pluck('amount', 'status');
