@@ -473,12 +473,16 @@ final class NativeClientTest extends TestCase
         $evidence->addToolResult($definition, [], $result->body, $api->id);
         app(\App\Agent\AgentResearchResults::class)->publish($run, $api, $evidence, ['tool_display_name' => 'Orders']);
 
-        $get = fn (int $cursor) => $this->postJson($endpoint, ['jsonrpc' => '2.0', 'id' => 'read', 'method' => 'GetTask',
-            'params' => ['id' => $task->id]], $headers + ['AskMyDocs-Research-After' => (string) $cursor])->assertOk()->json('result');
-        $snapshot = $get(0);
+        $get = fn (?int $cursor = null) => $this->postJson($endpoint, ['jsonrpc' => '2.0', 'id' => 'read', 'method' => 'GetTask',
+            'params' => ['id' => $task->id]], $headers + ($cursor === null ? [] : ['AskMyDocs-Research-After' => (string) $cursor]))->assertOk()->json('result');
+        $snapshot = $get();
         $this->assertSame('TASK_STATE_WORKING', $snapshot['status']['state']);
+        $sdk = base_path('vendor/pact-protocol/laravel/resources/contracts/agent-chat/registry.json');
+        (new \Pact\Client('https://askmydocsdev.test', '', app(TaskService::class)->contract(), $sdk))
+            ->task(json_decode(json_encode($snapshot, JSON_THROW_ON_ERROR), false, flags: JSON_THROW_ON_ERROR));
         $research = $snapshot['metadata'][ResearchUpdates::URI];
         $this->assertSame(['total' => 2, 'running' => 1, 'completed' => 1, 'failed' => 0], $research['progress']);
+        $this->assertSame($research, $get(0)['metadata'][ResearchUpdates::URI]);
         $this->assertSame('shipped', data_get($research, 'updates.0.data.records.0.status'), json_encode($research, JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('password', json_encode($research, JSON_THROW_ON_ERROR));
         $this->assertStringContainsString('shipped', Message::query()->findOrFail($research['updates'][0]['data']['message_id'])->content);

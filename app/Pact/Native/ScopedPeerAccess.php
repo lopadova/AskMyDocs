@@ -27,20 +27,20 @@ final readonly class ScopedPeerAccess
 
             $response = $next($request);
             $cursor = $request->header('AskMyDocs-Research-After');
-            if ($audience !== 'a2a' || ! $response instanceof JsonResponse || $cursor === null
-                || ! preg_match('/\A\d{1,18}\z/', $cursor) || $request->json('method') !== 'GetTask') {
+            if ($audience !== 'a2a' || ! $response instanceof JsonResponse || $request->json('method') !== 'GetTask'
+                || ($cursor !== null && ! preg_match('/\A\d{1,18}\z/', $cursor))) {
                 return $response;
             }
-            $payload = json_decode((string) $response->getContent(), true);
-            $id = $payload['result']['id'] ?? null;
+            $payload = json_decode((string) $response->getContent());
+            $id = $payload->result->id ?? null;
             if (! is_string($id)) {
                 return $response;
             }
             $task = Task::query()->where('connection_id', $connection->id)->where('user_id', $connection->user_id)
                 ->where('federation_id', $connection->federation_id)->find($id);
-            $updates = $task === null ? null : app(ResearchUpdates::class)->read($task, (int) $cursor);
+            $updates = $task === null ? null : app(ResearchUpdates::class)->read($task, $cursor === null ? null : (int) $cursor);
             if ($updates !== null) {
-                $payload['result']['metadata'][ResearchUpdates::URI] = $updates;
+                $payload->result->metadata->{ResearchUpdates::URI} = $updates;
                 $response->setData($payload);
                 $response->headers->set('Cache-Control', 'private, no-store');
             }
