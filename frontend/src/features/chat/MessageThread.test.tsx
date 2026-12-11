@@ -106,6 +106,23 @@ describe('MessageThread agent activity', () => {
             .toHaveTextContent('Il sistema registra l’ordine come spedito.');
     });
 
+    it('counts two different KB intents as parallel searches even though their source labels match', () => {
+        const user = message(10, 'user', 'Cerca gli ordini 123 e 456 nelle email', { agent_run_id: 'run-1' });
+        const first = { ...completedEvent, type: 'tool.started', sequence: 1, data: {
+            tool_kind: 'knowledge', execution_id: 31, purpose: 'Ordine 123',
+        } };
+        const second = { ...first, sequence: 2, data: { ...first.data, execution_id: 32, purpose: 'Ordine 456' } };
+        const client = new QueryClient();
+        const renderEvents = (events: AgentRunEvent[]) => <QueryClientProvider client={client}>
+            <MessageThread conversationId={1} messages={[user]} sdkStatus="streaming" activeAgentRunId="run-1" agentEvents={events} />
+        </QueryClientProvider>;
+        const { rerender } = render(renderEvents([first, second]));
+        expect(screen.getByRole('status')).toHaveTextContent('2 ricerche in parallelo');
+        rerender(renderEvents([first, second, { ...first, sequence: 3, type: 'tool.completed', data: { ...first.data, result_kind: 'documents', result_count: 1 } }]));
+        expect(screen.getByRole('status')).not.toHaveTextContent('2 ricerche in parallelo');
+        expect(screen.getByRole('status')).toHaveTextContent('In corso: documenti');
+    });
+
     it('groups parallel calls and removes each one as its result arrives', () => {
         const user = message(10, 'user', 'Controlla ordini e reso', { agent_run_id: 'run-1' });
         const first = { ...completedEvent, type: 'tool.started', sequence: 1, conversation_id: 4,

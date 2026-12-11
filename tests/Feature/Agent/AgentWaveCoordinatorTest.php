@@ -112,38 +112,101 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertSame($run->toolExecutions()->orderBy('logical_index')->pluck('id')->all(), $started);
     }
 
-    public function test_web_turn_dispatches_one_kb_query_and_distinct_independent_api_calls(): void
+    #[DataProvider('knowledgeIntents')]
+    public function test_web_turn_dispatches_kb_once_per_distinct_intent(array $queries, float $verdict, int $expected, int $decisions): void
     {
         $this->route('get_orders');
-        $this->route('get_followup');
         $run = $this->makeRun();
-        $run->update(['input_json' => [...$run->input_json, 'session_evidence' => true, 'web_text_turn' => true]]);
-        $kb = fn (string $id, string $query) => ['id' => $id, 'tool' => 'search_knowledge_base',
-            'arguments' => ['query' => $query], 'depends_on' => [], 'purpose' => 'Read procedure'];
+        $run->update(['input_json' => [...$run->input_json, 'question' => implode(' e ', $queries), 'session_evidence' => true, 'web_text_turn' => true]]);
+        config(['agent.waves.semantic_kb_dedup' => true, 'agent.waves.process_concurrency' => 10]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake(['https://openrouter.ai/api/alpha/decisions' => function ($request) use ($verdict) {
+            if ($verdict < 0) return \Illuminate\Support\Facades\Http::response([], 503);
+            $answers = [];
+            foreach ($request['questions'] as $key => $_) $answers[$key] = ['type' => 'noul', 'noul' => $verdict];
+            return \Illuminate\Support\Facades\Http::response(['id' => 'fixture', 'model' => 'fake-jev', 'answers' => $answers]);
+        }]);
+        $actions = array_map(fn ($index, $query) => ['id' => 'kb'.$index, 'tool' => 'search_knowledge_base',
+            'arguments' => ['query' => $query], 'depends_on' => [], 'purpose' => 'Retrieve the requested evidence'], array_keys($queries), $queries);
         $executor = Mockery::mock(AgentWaveExecutor::class);
-        $executor->shouldReceive('run')->andReturnUsing(function (array $tasks) {
+        $executor->shouldReceive('run')->once()->andReturnUsing(function (array $tasks) use ($expected) {
+            $this->assertCount($expected + 1, $tasks, 'All independent KB intents and API start in the same wave.');
             return array_map(fn () => new AgentToolActionResult(['documents' => []], 0), $tasks);
         });
         $this->app->instance(AgentWaveExecutor::class, $executor);
         $ai = Mockery::mock(AiManager::class);
         $ai->shouldReceive('chatWithHistory')->andReturn(
-            $this->plan(['decision' => 'tools', 'actions' => [
-                $kb('kb', 'ordine spedizione procedura'), $kb('kb2', 'spedizioni procedura'),
-                $this->action('orders', 'get_orders'), $this->action('followup', 'get_followup'),
-                $this->action('duplicate', 'get_orders'),
-            ]]),
-            $this->plan(['decision' => 'tools', 'actions' => [$kb('kb3', 'nuova ricerca')]]),
+            $this->plan(['decision' => 'tools', 'actions' => [...$actions, $this->action('orders', 'get_orders'), $this->action('duplicate', 'get_orders')]]),
             $this->plan(['decision' => 'answer', 'actions' => []]),
         );
         $this->app->instance(AiManager::class, $ai);
         app(AgentContextGenerator::class)->generate($run, $this->context($run), null);
         $executions = $run->toolExecutions()->get();
-        $this->assertSame(1, $executions->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
-        $this->assertSame('ordine spedizione procedura · spedizioni procedura', $executions->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->first()->arguments_json['query']);
+        $this->assertSame($expected, $executions->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
         $this->assertSame(1, $executions->where('tool_name', 'get_orders')->where('status', 'completed')->count());
-        $this->assertSame(1, $executions->where('tool_name', 'get_followup')->where('status', 'completed')->count());
-        $this->assertSame(2, $executions->where('error_code', 'knowledge_query_already_attempted')->count());
         $this->assertSame(1, $executions->where('error_code', 'duplicate_call_avoided')->count());
+        $this->assertSame(count($queries) - $expected, $executions->where('error_code', 'duplicate_knowledge_intent')->count());
+        \Illuminate\Support\Facades\Http::assertSentCount($decisions);
+    }
+
+    public static function knowledgeIntents(): array
+    {
+        return [
+            'single return' => [['come fare un reso'], .99, 1, 0],
+            'paraphrases' => [['come fare un reso', 'qual è la procedura per restituire un prodotto'], .99, 1, 1],
+            'two orders' => [['email ordine 123', 'email ordine 456'], .99, 2, 0],
+            'unrelated' => [['procedura resi', 'ferie annuali'], .01, 2, 1],
+            'different filters' => [['reso nelle email 2025', 'reso nelle email 2026'], .99, 2, 0],
+            'different sources' => [['procedura reso nelle email', 'procedura reso nei manuali'], .99, 2, 0],
+            'negation' => [['resi ammessi', 'resi non ammessi'], .99, 2, 0],
+            'decision unavailable' => [['procedura resi', 'procedure reclami'], -1, 2, 1],
+            'uncertain' => [['procedura resi', 'procedure reclami'], .70, 2, 1],
+            'exact' => [['procedura reso', 'procedura reso'], .99, 1, 0],
+        ];
+    }
+
+    public function test_intent_history_is_scoped_to_effective_filters_and_survives_replanning(): void
+    {
+        $run = $this->makeRun();
+        $run->update(['input_json' => [...$run->input_json, 'filters' => ['source_types' => ['email']]]]);
+        $dedup = app(\App\Agent\Waves\AgentKnowledgeIntentDeduplicator::class);
+        $scope = $dedup->scope($run, $this->context($run));
+        $run->toolExecutions()->create(['logical_index' => 1, 'tool_name' => 'search_knowledge_base',
+            'tool_kind' => 'knowledge', 'status' => 'completed', 'arguments_json' => ['query' => 'procedura reso'],
+            'result_meta_json' => ['knowledge_scope' => $scope, 'knowledge_purpose' => 'Read'], 'completed_at' => now()]);
+        $plan = new \App\Agent\Planning\AgentPlan('tools', [
+            new \App\Agent\Planning\AgentPlannedAction('later', 'search_knowledge_base', ['query' => 'procedura reso'], [], 'Read'),
+        ], new \App\Agent\AgentProgress(0, 1, 1, 1));
+        $this->assertArrayHasKey('later', $dedup->duplicates($run, $this->context($run), $plan, $scope));
+        $run->update(['input_json' => [...$run->input_json, 'filters' => ['source_types' => ['pdf']]]]);
+        $newScope = $dedup->scope($run, $this->context($run));
+        $this->assertNotSame($scope, $newScope);
+        $this->assertSame([], $dedup->duplicates($run, $this->context($run), $plan, $newScope));
+    }
+
+    public function test_semantic_intent_is_not_repeated_by_a_later_plan(): void
+    {
+        $run = $this->makeRun();
+        $run->update(['input_json' => [...$run->input_json, 'question' => 'Come fare un reso?', 'session_evidence' => true, 'web_text_turn' => true]]);
+        config(['agent.waves.semantic_kb_dedup' => true]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake(['https://openrouter.ai/api/alpha/decisions' =>
+            \Illuminate\Support\Facades\Http::response(['id' => 'fixture', 'model' => 'fake', 'answers' => ['equivalent_0' => ['type' => 'noul', 'noul' => .99]]])]);
+        $action = fn ($id, $query) => ['id' => $id, 'tool' => 'search_knowledge_base', 'arguments' => ['query' => $query],
+            'depends_on' => [], 'purpose' => 'Document the return procedure'];
+        $executor = Mockery::mock(AgentWaveExecutor::class);
+        $executor->shouldReceive('run')->once()->andReturn(['first' => new AgentToolActionResult(['documents' => []], 0)]);
+        $this->app->instance(AgentWaveExecutor::class, $executor);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->andReturn(
+            $this->plan(['decision' => 'tools', 'actions' => [$action('first', 'come fare un reso')]]),
+            $this->plan(['decision' => 'tools', 'actions' => [$action('later', 'procedura per restituire un prodotto')]]),
+        );
+        $this->app->instance(AiManager::class, $ai);
+        app(AgentContextGenerator::class)->generate($run, $this->context($run), null);
+        $this->assertSame(1, $run->toolExecutions()->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
+        $this->assertSame(1, $run->toolExecutions()->where('error_code', 'duplicate_knowledge_intent')->count());
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
     }
 
     public function test_session_research_counts_the_longest_dependency_chain_after_the_old_time_limit(): void

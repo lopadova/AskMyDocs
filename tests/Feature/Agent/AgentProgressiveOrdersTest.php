@@ -350,6 +350,31 @@ final class AgentProgressiveOrdersTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_overlapping_kb_results_reuse_only_identical_citations_and_keep_new_sources(): void
+    {
+        [$user, $conversation] = $this->fixture(false);
+        config(['agent.progressive_orders.enabled' => false, 'agent.progressive.review.enabled' => false]);
+        $run = $this->startTurn($conversation);
+        $first = $this->email('First email', 'Order A-101 was shipped.');
+        $second = $this->email('Second email', 'Order B-102 is pending.');
+        $candidate = fn ($document) => ['document' => $document->toArray(),
+            'chunk_id' => $document->chunks()->first()->id, 'chunk_text' => $document->chunks()->first()->chunk_text,
+            'chunk_hash' => $document->chunks()->first()->chunk_hash];
+        $envelope = app(\App\Agent\Evidence\AgentEvidenceFactory::class)->fromSearchResult(
+            new SearchResult(collect([$candidate($first), $candidate($second)]), collect(), collect()));
+        $documents = $envelope->documents();
+        $publisher = app(\App\Agent\AgentResearchResults::class);
+        foreach ([[$documents[0]], $documents] as $index => $found) {
+            $execution = $run->toolExecutions()->create(['logical_index' => $index + 1, 'tool_name' => 'search_knowledge_base',
+                'tool_kind' => 'knowledge', 'status' => 'completed', 'completed_at' => now()]);
+            $publisher->publish($run, $execution, $envelope, ['documents' => $found]);
+        }
+        $events = $run->events()->where('type', 'research.result')->orderBy('sequence')->get();
+        $this->assertCount(2, $events);
+        $this->assertSame([$first->id], array_column(data_get($events[0]->payload_json, 'data.citations'), 'document_id'));
+        $this->assertSame([$second->id], array_column(data_get($events[1]->payload_json, 'data.citations'), 'document_id'));
+    }
+
     public function test_worker_redelivery_keeps_an_adopted_execution_and_does_not_repeat_the_open_wave(): void
     {
         [$user, $conversation] = $this->fixture(true);

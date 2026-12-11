@@ -107,7 +107,7 @@ final class AgentWaveKnowledgeSearch
             } catch (\Throwable) {
                 $stats['semantic_lookup_error'] = true;
             }
-            if (data_get($run->input_json, 'web_text_turn') && config('agent.waves.single_web_kb_query', true)) {
+            if (data_get($run->input_json, 'web_text_turn') && config('agent.waves.ranked_web_kb', true)) {
                 // Reuse the calibrated rank/vector decision rather than paying for
                 // another provider request. Wiki navigation and exact lookup are
                 // handled separately above; unscored semantic hits are not proof.

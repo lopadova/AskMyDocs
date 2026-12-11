@@ -16,7 +16,9 @@ return [
         'fallback_timeout_seconds' => 20,
     ],
     'waves' => [
-        'single_web_kb_query' => (bool) env('AGENT_SINGLE_WEB_KB_QUERY', true),
+        'intent_kb_dedup' => (bool) env('AGENT_INTENT_KB_DEDUP', true),
+        'semantic_kb_dedup' => (bool) env('AGENT_SEMANTIC_KB_DEDUP', true),
+        'ranked_web_kb' => (bool) env('AGENT_RANKED_WEB_KB', true),
         'enabled' => (bool) env('AGENT_WAVES_ENABLED', true),
         'combined_initial_planning' => (bool) env('AGENT_COMBINED_INITIAL_PLANNING', true),
         'combined_post_research_answer' => (bool) env('AGENT_COMBINED_POST_RESEARCH_ANSWER', false),

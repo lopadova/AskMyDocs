@@ -77,6 +77,7 @@ abstract class TestCase extends OrchestraTestCase
         // Existing provider fixtures are intentionally deterministic. Dedicated
         // progressive review tests explicitly opt in with mocked providers.
         $app['config']->set('agent.progressive.review.enabled', false);
+        $app['config']->set('agent.waves.semantic_kb_dedup', false);
         // Manual registration (instead of getPackageProviders) avoids
         // ProviderRepository's is_writable() check that fails on Windows
         // for paths containing spaces.

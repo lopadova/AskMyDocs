@@ -98,31 +98,46 @@ final readonly class AgentResearchResults
     private function prepare(AgentRun $run, AgentToolExecution $execution, AgentEvidenceEnvelope $evidence, array $observation): array
     {
         $success = $execution->status === 'completed';
-        $documentIds = is_array($observation['documents'] ?? null) ? array_column($observation['documents'], 'document_id') : [];
+        $observedDocuments = is_array($observation['documents'] ?? null) ? $observation['documents'] : [];
         $snapshot = $evidence->jsonSerialize();
         $safe = $success ? $this->access->current($run, AgentExecutionContext::fromRun($run), [
-            'documents' => array_values(array_filter($snapshot['documents'],
-                static fn (array $document): bool => in_array($document['document_id'], $documentIds, true))),
+            'documents' => array_values(array_filter($observedDocuments,
+                static fn ($document): bool => is_array($document) && in_array($document['document_id'] ?? null, array_column($snapshot['documents'], 'document_id'), true))),
             'api_tools' => array_values(array_filter($snapshot['api_tools'],
                 static fn (array $tool): bool => $tool['execution_id'] === $execution->id)),
         ], allowDocumentExpansion: false) : ['documents' => [], 'api_tools' => []];
 
         $italian = str_starts_with($run->locale, 'it');
         $citations = $excerpts = $candidates = [];
-        foreach (array_slice($safe['documents'], 0, 3) as $document) {
-            $chunk = $document['evidence'][0] ?? [];
-            $title = (string) ($chunk['source_title'] ?? $document['title'] ?? ($italian ? 'Documento' : 'Document'));
-            $snippet = mb_strimwidth((string) ($chunk['content'] ?? ''), 0, 330, '…');
-            if ($snippet === '') {
-                continue;
+        // Deduplicate only the identical, already published source passage, not
+        // overlapping result sets or different passages of the same document.
+        $published = [];
+        foreach ($run->events()->where('type', 'research.result')->get(['payload_json']) as $event) {
+            foreach (data_get($event->payload_json, 'data.citations', []) as $citation) {
+                foreach ($citation['chunks'] ?? [] as $chunk) {
+                    $published[$citation['document_id'].':'.($chunk['chunk_id'] ?? '').':'.$chunk['evidence_hash']] = true;
+                }
             }
-            $citations[] = ['document_id' => $document['document_id'], 'title' => $title,
-                'project_key' => $document['project_key'] ?? $run->project_key, 'origin' => 'primary',
-                'chunks' => [['chunk_id' => $chunk['chunk_id'], 'evidence_hash' => $chunk['evidence_hash'], 'snippet' => $snippet]]];
-            $candidates[] = ['kind' => 'document', 'title' => $title,
-                'passage' => mb_substr((string) ($chunk['content'] ?? ''), 0, 1800),
-                'source_date' => $document['source_date'] ?? null];
-            $excerpts[] = '**'.$this->literal($title)."**\n\n> ".$this->literal($snippet);
+        }
+        foreach ($safe['documents'] as $document) {
+            foreach ($document['evidence'] ?? [] as $chunk) {
+                if (count($citations) >= 3) break 2;
+                $identity = $document['document_id'].':'.($chunk['chunk_id'] ?? '').':'.($chunk['evidence_hash'] ?? '');
+                if (isset($published[$identity])) continue;
+                $published[$identity] = true;
+                $title = (string) ($chunk['source_title'] ?? $document['title'] ?? ($italian ? 'Documento' : 'Document'));
+                $snippet = mb_strimwidth((string) ($chunk['content'] ?? ''), 0, 330, '…');
+                if ($snippet === '') {
+                    continue;
+                }
+                $citations[] = ['document_id' => $document['document_id'], 'title' => $title,
+                    'project_key' => $document['project_key'] ?? $run->project_key, 'origin' => 'primary',
+                    'chunks' => [['chunk_id' => $chunk['chunk_id'], 'evidence_hash' => $chunk['evidence_hash'], 'snippet' => $snippet]]];
+                $candidates[] = ['kind' => 'document', 'title' => $title,
+                    'passage' => mb_substr((string) ($chunk['content'] ?? ''), 0, 1800),
+                    'source_date' => $document['source_date'] ?? null];
+                $excerpts[] = '**'.$this->literal($title)."**\n\n> ".$this->literal($snippet);
+            }
         }
 
         $tool = $safe['api_tools'][0] ?? null;

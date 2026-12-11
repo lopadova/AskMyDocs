@@ -25,7 +25,7 @@ final class FocusContract
             'requires_research' => ['type' => 'boolean'],
             'question' => ['type' => 'string', 'maxLength' => 500, 'description' => 'A standalone question in the user language for ONLY this request, with resolved references.'],
             'kb_queries' => ['type' => 'array', 'maxItems' => 3, 'items' => ['type' => 'string', 'maxLength' => 500],
-                'description' => 'Empty when requires_research=false or this task needs only API/MCP research. Otherwise up to 3 independent KB searches serving ONLY this question. Research is not restricted to the KB.'],
+                'description' => 'Empty when requires_research=false or this task needs only API/MCP research. Otherwise provide one well-formed query per independent knowledge intent (up to 3). Consolidate pure paraphrases, but preserve distinct identifiers, source constraints, dates, negations and independent aspects. Research is not restricted to the KB.'],
         ];
         if ($textSession) {
             $subquestion['required'][] = 'deliverable';
@@ -36,7 +36,7 @@ final class FocusContract
             'focus' => $focus,
             'subquestions' => ['type' => 'array', 'maxItems' => 10, 'items' => $subquestion,
                 'description' => $textSession
-                    ? 'Return one task per independently requested result. Keep dependent lookups inside their task. Give a historical account and a separately requested current state their own tasks even for the same case; use their shared case reference. Include the exact primary focus in the task list.'
+                    ? 'Return one task per independently requested result. Do not create a second task for a paraphrase. Separate independently requested records with distinct identifiers even when their topic is the same. Keep dependent lookups inside their task. Give a historical account and a separately requested current state their own tasks even for the same case; use their shared case reference. Include the exact primary focus in the task list.'
                     : 'Decompose unrelated requests into separate standalone questions. Include the EXACT focus topic, identifiers, aspect and fields in one subquestion, without adding a paraphrased duplicate of that request. Keep dependent steps for one request together: one case history and its corresponding live API lookup form one task. Never copy previous subquestions.'],
             'resolved_references' => $strings + ['description' => 'Every identifier used in focus or subquestions but not literally typed now MUST be listed here, and MUST be in known_identifiers.'],
             'needs_clarification' => ['type' => 'boolean'],

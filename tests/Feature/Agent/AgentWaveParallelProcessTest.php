@@ -75,7 +75,7 @@ final class AgentWaveParallelProcessTest extends TestCase
                 $deadline = microtime(true) + 8;
                 do {
                     clearstatcache();
-                    if (is_file("$directory/kb.start") && is_file("$directory/api.start")) break;
+                    if (is_file("$directory/kb.start") && is_file("$directory/kb2.start") && is_file("$directory/api.start")) break;
                     if (microtime(true) > $deadline) throw new \RuntimeException('Workers did not overlap: '.$name);
                     usleep(10000);
                 } while (true);
@@ -83,7 +83,7 @@ final class AgentWaveParallelProcessTest extends TestCase
                 file_put_contents("$directory/$name.end", (string) microtime(true));
             };
             $retrieval = Mockery::mock(ChatRetrievalService::class)->makePartial();
-            $retrieval->shouldReceive('retrieve')->andReturnUsing(function () use ($barrier, $document, $chunk, $text) { $barrier('kb'); return new SearchResult(collect([['document' => $document->toArray(), 'project_key' => 'wave-project', 'chunk_id' => $chunk->id, 'chunk_text' => $text, 'chunk_hash' => $chunk->chunk_hash]]), collect(), collect()); });
+            $retrieval->shouldReceive('retrieve')->andReturnUsing(function ($query) use ($barrier, $document, $chunk, $text) { $barrier($query === 'order 123' ? 'kb' : 'kb2'); return new SearchResult(collect([['document' => $document->toArray(), 'project_key' => 'wave-project', 'chunk_id' => $chunk->id, 'chunk_text' => $text, 'chunk_hash' => $chunk->chunk_hash]]), collect(), collect()); });
             $this->app->instance(ChatRetrievalService::class, $retrieval);
             Http::fake(function ($request) use ($barrier, $directory) {
                 if (str_contains((string) $request->url(), 'get_order')) $barrier('api');
@@ -98,12 +98,13 @@ final class AgentWaveParallelProcessTest extends TestCase
                 $plans++;
                 $action = static fn ($id, $tool, $depends = []) => ['id' => $id, 'tool' => $tool, 'arguments' => [], 'depends_on' => $depends, 'purpose' => 'Read'];
                 if ($plans === 1) $payload = ['decision' => 'tools', 'actions' => [
-                    ['id' => 'kb', 'tool' => 'search_knowledge_base', 'arguments' => ['query' => 'order'], 'depends_on' => [], 'purpose' => 'Search'],
+                    ['id' => 'kb', 'tool' => 'search_knowledge_base', 'arguments' => ['query' => 'order 123'], 'depends_on' => [], 'purpose' => 'Search order 123'],
+                    ['id' => 'kb2', 'tool' => 'search_knowledge_base', 'arguments' => ['query' => 'order 456'], 'depends_on' => [], 'purpose' => 'Search order 456'],
                     $action('orders', 'get_order'), $action('followup', 'get_followup', ['orders'])]];
                 elseif ($plans === 2) {
-                    if (! is_file("$directory/kb.end") || ! is_file("$directory/api.end")) throw new \RuntimeException('Planner ran before join');
+                    if (! is_file("$directory/kb.end") || ! is_file("$directory/kb2.end") || ! is_file("$directory/api.end")) throw new \RuntimeException('Planner ran before join');
                     $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
-                    if (count($input['completed_actions'] ?? []) !== 2) throw new \RuntimeException('Planner did not receive both completed actions');
+                    if (count($input['completed_actions'] ?? []) !== 3) throw new \RuntimeException('Planner did not receive both completed actions');
                     $payload = ['decision' => 'tools', 'actions' => [$action('followup', 'get_followup', ['orders'])]];
                 } else $payload = ['decision' => 'answer', 'actions' => []];
                 return new AiResponse('', 'fake', 'fake', toolCalls: [['name' => 'submit_agent_plan', 'arguments' => $payload]]);
@@ -115,10 +116,16 @@ final class AgentWaveParallelProcessTest extends TestCase
             $this->assertCount(1, $outcome->evidence->documents());
             $kb = json_decode(file_get_contents("$directory/kb.start"), true);
             $api = json_decode(file_get_contents("$directory/api.start"), true);
+            $kb2 = json_decode(file_get_contents("$directory/kb2.start"), true);
+            $this->assertCount(3, array_unique([$kb['pid'], $kb2['pid'], $api['pid']]));
+            $this->assertLessThan(min((float) file_get_contents("$directory/kb.end"), (float) file_get_contents("$directory/kb2.end"), (float) file_get_contents("$directory/api.end")),
+                max($kb['time'], $kb2['time'], $api['time']));
+            $this->assertSame(2, $run->toolExecutions()->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
+            $this->assertCount(1, $outcome->evidence->documents()[0]['evidence']);
             $this->assertNotSame($kb['pid'], $api['pid']);
             $this->assertLessThan(min((float) file_get_contents("$directory/kb.end"), (float) file_get_contents("$directory/api.end")), max($kb['time'], $api['time']));
-            $this->assertGreaterThanOrEqual(max((float) file_get_contents("$directory/kb.end"), (float) file_get_contents("$directory/api.end")), (float) file_get_contents("$directory/followup.start"));
-            $this->assertSame(3, $run->fresh()->counters_json['logical_calls']);
+            $this->assertGreaterThanOrEqual(max((float) file_get_contents("$directory/kb.end"), (float) file_get_contents("$directory/kb2.end"), (float) file_get_contents("$directory/api.end")), (float) file_get_contents("$directory/followup.start"));
+            $this->assertSame(4, $run->fresh()->counters_json['logical_calls']);
             $this->assertSame(2, $run->fresh()->counters_json['physical_calls']);
             $source = $run->events()->where('type', 'research.source_received')->get()->first(
                 fn ($event) => data_get($event->payload_json, 'data.result_kind') === 'documents');

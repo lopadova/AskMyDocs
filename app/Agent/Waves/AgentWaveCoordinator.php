@@ -219,24 +219,20 @@ final class AgentWaveCoordinator
             $depthLimited = false;
             $depthFloor = (int) ($run->result_json['session_research']['depth_floor'] ?? $run->result_json['session_context_gap']['depth_floor'] ?? 0);
             $alreadyObserved = 0;
-            $singleKnowledgeQuery = $sessionEvidence && $orders === null
+            $deduplicateKnowledge = $sessionEvidence && $orders === null
                 && data_get($run->input_json, 'web_text_turn')
-                && config('agent.waves.single_web_kb_query', true);
-            $knowledgeAttempted = $singleKnowledgeQuery && $run->toolExecutions()
-                ->where('tool_name', 'search_knowledge_base')->whereIn('status', ['running', 'completed', 'failed'])->exists();
-            $finished = array_column($completed, null, 'id');
-            // If an older planner emitted multiple independent discovery seeds,
-            // consolidate them before dispatch rather than losing later aspects.
-            $knowledgeSeeds = [];
-            if ($singleKnowledgeQuery && ! $knowledgeAttempted) {
-                foreach ($plan->actions as $candidate) {
-                    if ($candidate->tool === 'search_knowledge_base' && $candidate->dependsOn === []
-                        && is_string($candidate->arguments['query'] ?? null)) {
-                        $knowledgeSeeds[] = trim($candidate->arguments['query']);
-                    }
-                }
-                $knowledgeSeeds = array_values(array_unique(array_filter($knowledgeSeeds)));
+                && config('agent.waves.intent_kb_dedup', true);
+            $knowledgeScope = null;
+            $intentDuplicates = [];
+            if ($deduplicateKnowledge) {
+                $deduplicator = app(AgentKnowledgeIntentDeduplicator::class);
+                $knowledgeScope = $deduplicator->scope($run, $context);
+                $intentDuplicates = $deduplicator->duplicates($run, $context, $plan, $knowledgeScope);
+                $run->refresh();
+                $this->control->ensureActive($run);
             }
+            $requiredActionIds = array_merge(...array_map(fn ($candidate) => $candidate->dependsOn, $plan->actions));
+            $finished = array_column($completed, null, 'id');
             foreach ($plan->actions as $action) {
                 // Dependencies from THIS plan belong to a later common evaluation.
                 $satisfied = array_keys(array_filter($finished, fn ($entry) => ($entry['status'] ?? null) === 'completed'));
@@ -267,18 +263,23 @@ final class AgentWaveCoordinator
                         continue;
                     }
                 }
-                if ($singleKnowledgeQuery && $tool->name === 'search_knowledge_base' && $knowledgeAttempted) {
-                    $this->skipped($run, $action, $tool, 'knowledge_query_already_attempted', $completed);
-                    $alreadyObserved++;
-                    continue;
-                }
-                if ($singleKnowledgeQuery && $tool->name === 'search_knowledge_base'
-                    && $action->dependsOn === [] && count($knowledgeSeeds) > 1) {
-                    $arguments['query'] = mb_substr(implode(' · ', $knowledgeSeeds), 0, 1500);
+                if (isset($intentDuplicates[$action->id])) {
+                    $representative = $intentDuplicates[$action->id];
+                    // Only skip if the representative was admitted to this wave
+                    // or is a durable prior completed execution.
+                    if (isset($ready[$representative]) || str_starts_with($representative, '@execution:')) {
+                        $this->skipped($run, $action, $tool, 'duplicate_knowledge_intent', $completed);
+                        $alreadyObserved++;
+                        continue;
+                    }
                 }
                 $signature = $this->signature($arguments);
+                // A knowledge action with its own downstream consumer cannot
+                // disappear even when its query matches another action.
+                $canDeduplicate = $tool->name !== 'search_knowledge_base' || (! $deduplicateKnowledge && $action->dependsOn === []
+                    && ! in_array($action->id, $requiredActionIds, true));
                 // Deduplicate independent siblings before creating any execution.
-                foreach ($ready as $sibling) {
+                foreach ($canDeduplicate ? $ready : [] as $sibling) {
                     if ($sibling['tool']->name === $tool->name && $this->signature($sibling['arguments']) === $signature) {
                         $this->skipped($run, $action, $tool, 'duplicate_call_avoided', $completed);
                         continue 2;
@@ -286,6 +287,15 @@ final class AgentWaveCoordinator
                 }
                 $duplicate = false;
                 foreach ($completed as $previous) {
+                    if (! $canDeduplicate) {
+                        // Preserve the no-retry rule for a terminal failed
+                        // attempt without equating different successful intents.
+                        if ($knowledgeScope === null || $tool->name !== 'search_knowledge_base'
+                            || ($previous['failure']['retryable'] ?? null) !== false
+                            || ! $run->toolExecutions()->whereKey($previous['execution_id'] ?? 0)
+                                ->where('result_meta_json->knowledge_scope', $knowledgeScope)
+                                ->where('result_meta_json->knowledge_purpose', $this->masker->maskString($action->purpose))->exists()) continue;
+                    }
                     if (($previous['tool'] ?? null) === $tool->name && ($previous['arguments_hash'] ?? null) === $signature
                         && (($previous['status'] ?? null) === 'completed' || ($previous['failure']['retryable'] ?? null) === false)) {
                         $duplicate = true;
@@ -316,7 +326,6 @@ final class AgentWaveCoordinator
                     $this->skipped($run, $action, $tool, $decision->reason ?? 'budget_limit', $completed);
                     continue;
                 }
-                if ($singleKnowledgeQuery && $tool->name === 'search_knowledge_base') $knowledgeAttempted = true;
                 $ready[$action->id] = ['action' => $action, 'tool' => $tool, 'arguments' => $arguments, 'dependency_depth' => $depth,
                     'argument_bindings' => app(\App\Agent\Evidence\ToolResultLineage::class)->capture(
                         $action->arguments, $arguments, $completed, $evidence->jsonSerialize())];
@@ -360,7 +369,9 @@ final class AgentWaveCoordinator
                     'status' => 'running', 'depends_on_json' => $item['action']->dependsOn,
                     'result_meta_json' => ['action_id' => $id, 'wave_id' => $waveId, 'physical_quota' => $quota, 'arguments_hash' => $this->signature($item['arguments']),
                         ...$sessionEvidence ? ['dependency_depth' => $item['dependency_depth']] : [],
-                        'argument_bindings' => $item['argument_bindings']],
+                        'argument_bindings' => $item['argument_bindings'],
+                        ...$knowledgeScope !== null && $item['tool']->name === 'search_knowledge_base' ? ['knowledge_scope' => $knowledgeScope,
+                            'knowledge_purpose' => $this->masker->maskString($item['action']->purpose)] : []],
                     'arguments_json' => $this->masker->maskArray($item['arguments']) ?? [], 'started_at' => now(),
                 ]);
                 $payload = ['run_id' => $run->id, 'context' => $context->jsonSerialize(), 'tool' => $item['tool'],
@@ -559,13 +570,8 @@ final class AgentWaveCoordinator
         $actions = [];
         $alreadyPlanned = $livePlan?->actions ?? [];
         $usedIds = array_column([...$alreadyPlanned, ...($livePlan?->rejectedActions ?? [])], 'id');
-        $availableSlots = max(0, min(3, $maximum - count($alreadyPlanned)));
+        $availableSlots = max(0, min(data_get($run->input_json, 'web_text_turn') ? $maximum : 3, $maximum - count($alreadyPlanned)));
         $queries = array_values(array_unique(array_filter($queries)));
-        if (data_get($run->input_json, 'web_text_turn') && config('agent.waves.single_web_kb_query', true)
-            && $queries !== [] && $availableSlots > 0) {
-            $queries = [implode(' · ', $queries)];
-            $availableSlots = 1;
-        }
         foreach (array_slice($queries, 0, $availableSlots) as $query) {
             $id = 'recovery_search_'.count($actions);
             while (in_array($id, $usedIds, true)) {

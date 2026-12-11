@@ -17,11 +17,22 @@ search or authorization path.
 
 ## Contract
 
-- Ordinary web text turns plan one focused KB query. If a planner returns multiple
-  independent discovery seeds, the host consolidates them into a bounded query.
-  The durable execution list prevents a second KB search attempt even on resume.
-  Reading an identified, authorized document is separate from discovering documents.
-  The specialized progressive-order workflow remains on its existing contract.
+- Ordinary web text turns plan one focused KB query **per distinct knowledge
+  intent**, not per turn. Pure paraphrases of the same request are consolidated
+  before dispatch. Separate requested records, unrelated topics, dates, source
+  constraints and negations remain distinct, parallel searches. The planner and
+  structured interpretation express this contract; the host compares eligible
+  independent actions and prior completed executions. Exact query and purpose
+  equality is sufficient only with identical hard anchors, arguments and scope.
+  Other pairs require an independent JEV equivalence decision at .95 confidence.
+  Up to ten pairs are assessed in one bounded, single-attempt decision per wave;
+  missing and inconclusive decisions retain the separate searches. No lexical
+  similarity or overlap of search results establishes equivalence.
+  Scope is the current tenant, project, actor and effective retrieval filters;
+  identifiers, numeric/date anchors, polarity and explicit source markers are
+  protected. Actions needed by dependencies are not suppressed. A masked or
+  potentially PII-obscured query does not participate in semantic equivalence.
+  Reading authorized identified documents remains distinct from discovery.
 - The ordinary wave still schedules independent tools together within the existing
   physical quota and process limits. Duplicate independent sibling calls are
   suppressed before reservation. Dependencies still require a completed observation
@@ -41,6 +52,8 @@ search or authorization path.
   fall back to literal evidence only if relevance was accepted; missing,
   uncertain or failed relevance suppresses the preview. Final synthesis still
   independently grounds its claims against the full authorized evidence.
+  Overlapping KB results keep distinct sources and passages in the aggregate;
+  the interim publisher withholds only identical already-emitted citations.
 - Interim messages are explicitly not the final response. Research status and
   source details are expandable, the synthesis phase is marked “Sto organizzando
   le idee…”, and the panel collapses once the final answer arrives. Reloaded answers
@@ -49,7 +62,35 @@ search or authorization path.
   recommendations, separating proposed actions from documented actions and
   qualifying conflicts, missing facts, conditions and uncertainty.
 
-## Synthetic measurement
+## Intent-regression measurements (synthetic)
+
+The coordinator fixture records actual completed KB executions, not merely
+planner proposals. Every case also dispatches a distinct API sibling in the
+same wave. Results:
+
+| Request | KB executions | Equivalence decisions |
+| --- | ---: | ---: |
+| Single return request | 1 | 0 |
+| Two synonymous return questions | 1 | 1 |
+| Email order 123 and order 456 | 2 | 0 |
+| Return procedure and annual leave | 2 | 1 |
+| Same topic, years 2025 and 2026 | 2 | 0 |
+| Same topic, emails versus manuals | 2 | 0 |
+| Positive versus negative condition | 2 | 0 |
+| Uncertain or failed decision | 2 | 1 |
+| Identical query and purpose | 1 | 0 |
+
+Changing the effective source-type filter also invalidates prior intent reuse.
+The actual forked-worker fixture runs two distinct KB lookups and an API lookup
+in three separate PIDs; all three start before any finishes, and a dependent
+API runs only after the common barrier. Despite identical mock documents from
+both searches, only one identical document/passage remains in the aggregate.
+A separate publisher fixture verifies a shared citation is emitted once and a
+new source remains visible. Chromium and React tests count distinct KB requests
+even when they have the same source label. All provider responses are mocked;
+real semantic classifier quality and latency are not measured.
+
+## Previous synthetic measurement (historical one-query fixture)
 
 Use PHPUnit with its SQLite in-memory environment and fake provider/HTTP
 fixtures, never the configured cloud profile. The ordinary web controller,
@@ -82,8 +123,9 @@ No database migration or schema changes. Existing message metadata, execution
 rows, event storage and run result JSON carry the additional information.
 
 - `AGENT_PROGRESSIVE_RESEARCH_RESULTS=false` disables the new ordinary interim
-  source-result projection; `AGENT_SINGLE_WEB_KB_QUERY=false` disables the
-  new one-query and semantic-score policy. The former is exercised in a synthetic
+  source-result projection; `AGENT_INTENT_KB_DEDUP=false` disables the
+  intent-aware host policy, `AGENT_SEMANTIC_KB_DEDUP=false` retains exact-only
+  deduplication, and `AGENT_RANKED_WEB_KB=false` disables the semantic-score gate. The former is exercised in a synthetic
   rollback fixture that still completes final synthesis and persists no interim
   records. This is a feature-level mitigation, not a wholesale rollback.
 - For full rollback, stop accepting new turns, let in-flight develop2 runs and
