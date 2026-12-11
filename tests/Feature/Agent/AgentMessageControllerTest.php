@@ -161,7 +161,7 @@ final class AgentMessageControllerTest extends TestCase
         $first = $document->chunks()->orderBy('chunk_order')->firstOrFail();
         $search = Mockery::mock(ChatRetrievalService::class)->makePartial();
         $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'procedura resi')->andReturn(new SearchResult(collect([
-            ['chunk_id' => $first->id, 'chunk_text' => $first->chunk_text, 'document' => $document->toArray()],
+            ['chunk_id' => $first->id, 'chunk_text' => $first->chunk_text, 'rerank_score' => .85, 'document' => $document->toArray()],
         ]), collect(), collect()));
         if ($searchMissing) {
             $extra = $document->replicate();
@@ -170,7 +170,7 @@ final class AgentMessageControllerTest extends TestCase
             $chunk = $extra->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'crm', 'chunk_order' => 0,
                 'chunk_text' => $example, 'chunk_hash' => hash('sha256', $example)]);
             $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'esempio reso in negozio')->andReturn(new SearchResult(collect([
-                ['chunk_id' => $chunk->id, 'chunk_text' => $chunk->chunk_text, 'document' => $extra->toArray()],
+                ['chunk_id' => $chunk->id, 'chunk_text' => $chunk->chunk_text, 'rerank_score' => .85, 'document' => $extra->toArray()],
             ]), collect(), collect()));
         }
         $this->app->instance(ChatRetrievalService::class, $search);
@@ -335,7 +335,7 @@ final class AgentMessageControllerTest extends TestCase
                 ->andReturnUsing(function () use ($chunk, $document, $query, &$searches): SearchResult {
                     $searches[] = $query;
 
-                    return new SearchResult(collect([['chunk_id' => $chunk->id, 'chunk_text' => $chunk->chunk_text,
+                    return new SearchResult(collect([['chunk_id' => $chunk->id, 'chunk_text' => $chunk->chunk_text, 'rerank_score' => .85,
                         'document' => $document->toArray()]]), collect(), collect());
                 });
         }

@@ -112,6 +112,9 @@ describe('MessageThread agent activity', () => {
         expect(screen.getByRole('status')).toHaveTextContent('In corso: documenti');
         expect(screen.getByRole('status')).not.toHaveTextContent('in parallelo');
         expect(within(screen.getByRole('group', { name: 'Attività di ricerca' })).getAllByRole('button')).toHaveLength(3);
+        rerender(renderEvents([first, second, early, { ...early, type: 'synthesis.started', sequence: 5 }]));
+        expect(screen.getByRole('status')).toHaveTextContent('Sto organizzando le idee…');
+
     });
 
     it('shows only five events, preserves the browsing position on new arrivals, and retains the ribbon until reload', () => {
@@ -137,6 +140,9 @@ describe('MessageThread agent activity', () => {
         rerender(renderEvents(results));
         expect(ribbon().getByRole('button', { name: 'API · Gescat 1' })).toBeVisible();
         rerender(renderEvents([], true));
+        const panel = screen.getByRole('button', { name: 'Avanzamento e fonti · non è la risposta finale' });
+        expect(panel).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(panel);
         expect(ribbon().getByRole('button', { name: 'API · Gescat 1' })).toBeVisible();
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
         const next = screen.getByRole('button', { name: 'Eventi di ricerca successivi' });

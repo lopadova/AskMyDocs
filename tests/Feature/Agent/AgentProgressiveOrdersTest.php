@@ -179,10 +179,13 @@ final class AgentProgressiveOrdersTest extends TestCase
         $this->assertSame($events->last()['sequence'], $run->last_sequence);
     }
 
-    public function test_standard_wave_publishes_the_first_order_while_the_knowledge_base_is_running(): void
+    #[TestWith([false, true])]
+    #[TestWith([true, true])]
+    #[TestWith([false, false])]
+    public function test_standard_wave_publishes_the_first_order_while_the_knowledge_base_is_running(bool $wrongRecord, bool $publishResearch): void
     {
         [$user, $conversation] = $this->fixture(false);
-        config(['agent.progressive_orders.enabled' => false, 'agent.waves.combined_initial_planning' => false,
+        config(['agent.progressive.research_results' => $publishResearch, 'agent.progressive_orders.enabled' => false, 'agent.waves.combined_initial_planning' => false,
             'agent.planner.mode' => 'classic', 'kb.investigation.enabled' => true, 'reasoning.enabled' => true]);
         $this->email('Yesterday’s update', "Order A-101: Pending\n> Order B-102: Shipped");
         $this->email('Orders A-101 and C-103', "Order X-910: Shipped\nC-103 was discussed.\nOrder C-103: Pending\nOrder C-103: Shipped");
@@ -221,14 +224,18 @@ final class AgentProgressiveOrdersTest extends TestCase
         });
         $this->app->instance(AiManager::class, $ai);
         $duringLookup = [];
+        $firstObserved = null;
+        $start = hrtime(true);
         $retrieval = Mockery::mock(ChatRetrievalService::class)->makePartial();
-        $retrieval->shouldReceive('retrieve')->once()->andReturnUsing(function () use ($run, &$duringLookup) {
+        $retrieval->shouldReceive('retrieve')->once()->andReturnUsing(function () use ($run, &$duringLookup, &$start, &$firstObserved) {
             $duringLookup = $this->poll($run)->json('events');
+            $firstObserved = (hrtime(true) - $start) / 1e6;
+            usleep(30000);
 
             return new SearchResult(collect(), collect(), collect());
         });
         $this->app->instance(ChatRetrievalService::class, $retrieval);
-        Http::fake(function ($request) use (&$calls) {
+        Http::fake(function ($request) use (&$calls, $wrongRecord) {
             parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
             $id = $query['id'] ?? '';
             $calls[] = $id;
@@ -239,7 +246,7 @@ final class AgentProgressiveOrdersTest extends TestCase
                 return Http::response(['error' => 'fixture_error', 'private' => 'provider_private_value'], 503);
             }
 
-            return Http::response(['order_code' => $id,
+            return Http::response(['order_code' => $wrongRecord && $id === 'B-102' ? 'WRONG-999' : $id,
                 'order_status' => $id === 'A-101' ? 'Shipped' : 'Pending', 'private' => 'provider_private_value']);
         });
         $start = hrtime(true);
@@ -247,14 +254,20 @@ final class AgentProgressiveOrdersTest extends TestCase
         $this->assertArrayNotHasKey(AgentProgressiveOrders::STATE, $run->result_json);
         $this->assertSame(['A-101', 'B-102', 'C-103', 'C-103'], $calls);
         $this->assertSame(['interpretation', 'submit_agent_plan', 'submit_agent_plan', 'submit_agent_answer'], $provider);
-        $this->poll($run)->assertOk()->assertDontSee('research.orders');
-        $firstResult = collect($duringLookup)->where('type', 'research.result')->sole();
-        $this->assertSame(['order_code' => 'A-101', 'order_status' => 'Shipped'], $firstResult['data']['records'][0]);
-        $this->assertArrayNotHasKey('private', $firstResult['data']['records'][0]);
+        $this->poll($run)->assertOk()->assertDontSee('research.orders')->assertDontSee('WRONG-999');
+        $this->assertNotNull($firstObserved);
+        if ($publishResearch) {
+            $firstResult = collect($duringLookup)->where('type', 'research.result')->sole();
+            $this->assertSame(['order_code' => 'A-101', 'order_status' => 'Shipped'], $firstResult['data']['records'][0]);
+            $this->assertArrayNotHasKey('private', $firstResult['data']['records'][0]);
+        } else {
+            $this->assertEmpty(collect($duringLookup)->where('type', 'research.result'));
+            $this->assertSame(0, $conversation->messages()->where('metadata->session_interim', true)->count());
+        }
         $this->assertNotNull($conversation->messages()->where('agent_run_id', $run->id)->sole());
-        if (getenv('ORDER_FIXTURE_TIMING')) {
-            fwrite(STDERR, sprintf("\nStandard wave: first order delivered early, worker final %.1f ms, API %d, KB 1, provider %d.\n",
-                (hrtime(true) - $start) / 1e6, count($calls), count($provider)));
+        if (getenv('ORDER_FIXTURE_TIMING') && $publishResearch) {
+            fwrite(STDERR, sprintf("\nStandard wave: first order observed by %.1f ms, worker final %.1f ms, API %d, KB 1, provider %d.\n",
+                $firstObserved, (hrtime(true) - $start) / 1e6, count($calls), count($provider)));
             $this->printSpans($run);
         }
     }

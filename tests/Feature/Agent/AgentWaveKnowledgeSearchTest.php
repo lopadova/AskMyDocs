@@ -25,6 +25,31 @@ final class AgentWaveKnowledgeSearchTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_web_research_keeps_relevant_ranked_sources_and_rejects_weak_or_cross_tenant_candidates(): void
+    {
+        app(TenantContext::class)->set('acme');
+        $strong = $this->document('acme', 'orders', 'Resi', ['Consegna il modulo di reso allo sportello.']);
+        $weak = $this->document('acme', 'orders', 'Meteo', ['Pioggia prevista per domani.']);
+        $alien = $this->document('other', 'orders', 'Procedura riservata', ['Procedura di un altro tenant.']);
+        $candidate = function (KnowledgeDocument $document, float $score): array {
+            $chunk = $document->chunks()->firstOrFail();
+            return ['chunk_id' => $chunk->id, 'chunk_text' => $chunk->chunk_text,
+                'document' => $document->toArray(), 'rerank_score' => $score];
+        };
+        $retrieval = Mockery::mock(ChatRetrievalService::class)->makePartial();
+        $retrieval->shouldReceive('retrieve')->once()->andReturn(new SearchResult(collect([
+            $candidate($alien, .95), $candidate($strong, .85), $candidate($weak, .02),
+        ]), collect(), collect()));
+        $this->app->instance(ChatRetrievalService::class, $retrieval);
+        $run = new AgentRun(['input_json' => ['web_text_turn' => true]]);
+        $context = new AgentExecutionContext('run', 'acme', 'orders', 'chat', 'user', '1', 'it', 'UTC');
+        $result = app(AgentWaveKnowledgeSearch::class)->search('procedura restituzione', $run, $context,
+            new RetrievalFilters(projectKeys: ['orders']));
+        $this->assertSame([$strong->id], array_column($result->body['documents'], 'document_id'));
+        $this->assertSame(1, $result->stats['semantic_rejected_low_relevance']);
+        $this->assertTrue($result->complete);
+    }
+
     public function test_exact_sources_survive_semantic_failure_and_obey_scope_and_boundaries(): void
     {
         app(TenantContext::class)->set('acme');

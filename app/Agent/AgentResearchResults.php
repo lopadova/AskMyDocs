@@ -23,7 +23,7 @@ final readonly class AgentResearchResults
 
     public function publish(AgentRun $run, AgentToolExecution $execution, AgentEvidenceEnvelope $evidence, array $observation): void
     {
-        if (! $run->usesSessionEvidence() || $run->conversation_id === null || $run->isTerminal()
+        if (! config('agent.progressive.research_results', true) || ! $run->usesSessionEvidence() || $run->conversation_id === null || $run->isTerminal()
             || isset($run->result_json[AgentProgressiveOrders::STATE])
             || (! data_get($run->input_json, 'web_text_turn') && ! is_string(data_get($run->input_json, 'pact_client_task_id')))) {
             return;
@@ -60,7 +60,11 @@ final readonly class AgentResearchResults
         }
 
         $tool = $safe['api_tools'][0] ?? null;
-        $records = $tool !== null && EvidenceProjector::isLiveRecordObservation($tool) ? $this->records($tool) : [];
+        $records = $tool !== null && EvidenceProjector::isLiveRecordObservation($tool)
+            ? $this->records($tool, $run, $execution) : [];
+        // A successful HTTP response alone does not establish a useful observation.
+        // Keep wrong-record or unstructured results out of the preliminary chat.
+        if ($success && $records === [] && $citations === []) return;
         $source = $tool === null ? [] : array_intersect_key($tool,
             array_flip(['execution_id', 'tool', 'display_name', 'kind', 'evidence_hash', 'retrieved_at']));
         $label = (string) ($source['display_name'] ?? $observation['tool_display_name'] ?? ($italian ? 'Fonte' : 'Source'));
@@ -69,7 +73,7 @@ final readonly class AgentResearchResults
             $parts[] = implode("\n", array_map(fn (string $field, mixed $value): string => '- **'.$this->literal($field).':** '
                 .$this->literal(is_bool($value) ? ($value ? ($italian ? 'Sì' : 'Yes') : 'No') : (string) $value), array_keys($record), $record));
         }
-        $status = $success ? ($italian ? 'Ricerca conclusa' : 'Search completed') : ($italian ? 'Ricerca non riuscita' : 'Search failed');
+        $status = $success ? ($italian ? 'Evidenza preliminare · non è la risposta finale' : 'Preliminary evidence · not the final answer') : ($italian ? 'Ricerca non riuscita' : 'Search failed');
         $text = '**'.$this->literal($label).' · '.$status.'**'.($parts === [] ? '' : "\n\n".implode("\n\n", $parts));
         $message = $this->projector->project($run, new AgentAnswer($text, $run->locale, 'partial', $citations,
             $source === [] ? [] : [$source], grounding: ['status' => 'host_verified', 'reason' => 'research_observation']), interim: true);
@@ -81,16 +85,24 @@ final readonly class AgentResearchResults
         ]);
     }
 
-    private function records(array $tool): array
+    private function records(array $tool, AgentRun $run, AgentToolExecution $execution): array
     {
         $presentation = $tool['presentation'] ?? [];
         $roles = ['status', 'state', 'reference', 'sku', 'quantity', 'total', 'currency', 'tracking_code', 'date'];
         $fields = ['status', 'state', 'orderStatus', 'order_status', 'fulfillmentStatus', 'fulfillment_status',
             'trackingCode', 'tracking_code', 'quantity', 'total', 'currency'];
         $records = [];
+        $targets = \App\Services\Chat\QuestionUnderstanding::fromArray(
+            (array) data_get($run->result_json, 'question_understanding', []))->currentTargetIdentifiers();
+        $arguments = json_encode($execution->arguments_json ?? [], JSON_INVALID_UTF8_SUBSTITUTE);
+        $requested = array_values(array_filter($targets, static fn ($target) => is_string($target)
+            && EvidenceProjector::contains((string) $arguments, $target)));
         foreach (array_slice(EvidenceProjector::records($tool), 0, 4) as $entry) {
             $record = $entry['record'];
             $selected = EvidenceProjector::identityFields($record, $presentation['identity_fields'] ?? []);
+            if ($selected === [] || ($requested !== [] && ! array_intersect($requested, array_map('strval', $selected)))) {
+                continue;
+            }
             $aliases = array_intersect_key($presentation['field_aliases'] ?? [], array_flip($roles));
             foreach ([...$fields, ...array_values($aliases)] as $field) {
                 if (isset($record[$field]) && is_scalar($record[$field])) {

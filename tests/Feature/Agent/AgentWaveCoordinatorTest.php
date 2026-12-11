@@ -112,6 +112,40 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertSame($run->toolExecutions()->orderBy('logical_index')->pluck('id')->all(), $started);
     }
 
+    public function test_web_turn_dispatches_one_kb_query_and_distinct_independent_api_calls(): void
+    {
+        $this->route('get_orders');
+        $this->route('get_followup');
+        $run = $this->makeRun();
+        $run->update(['input_json' => [...$run->input_json, 'session_evidence' => true, 'web_text_turn' => true]]);
+        $kb = fn (string $id, string $query) => ['id' => $id, 'tool' => 'search_knowledge_base',
+            'arguments' => ['query' => $query], 'depends_on' => [], 'purpose' => 'Read procedure'];
+        $executor = Mockery::mock(AgentWaveExecutor::class);
+        $executor->shouldReceive('run')->andReturnUsing(function (array $tasks) {
+            return array_map(fn () => new AgentToolActionResult(['documents' => []], 0), $tasks);
+        });
+        $this->app->instance(AgentWaveExecutor::class, $executor);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->andReturn(
+            $this->plan(['decision' => 'tools', 'actions' => [
+                $kb('kb', 'ordine spedizione procedura'), $kb('kb2', 'spedizioni procedura'),
+                $this->action('orders', 'get_orders'), $this->action('followup', 'get_followup'),
+                $this->action('duplicate', 'get_orders'),
+            ]]),
+            $this->plan(['decision' => 'tools', 'actions' => [$kb('kb3', 'nuova ricerca')]]),
+            $this->plan(['decision' => 'answer', 'actions' => []]),
+        );
+        $this->app->instance(AiManager::class, $ai);
+        app(AgentContextGenerator::class)->generate($run, $this->context($run), null);
+        $executions = $run->toolExecutions()->get();
+        $this->assertSame(1, $executions->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
+        $this->assertSame('ordine spedizione procedura · spedizioni procedura', $executions->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->first()->arguments_json['query']);
+        $this->assertSame(1, $executions->where('tool_name', 'get_orders')->where('status', 'completed')->count());
+        $this->assertSame(1, $executions->where('tool_name', 'get_followup')->where('status', 'completed')->count());
+        $this->assertSame(2, $executions->where('error_code', 'knowledge_query_already_attempted')->count());
+        $this->assertSame(1, $executions->where('error_code', 'duplicate_call_avoided')->count());
+    }
+
     public function test_session_research_counts_the_longest_dependency_chain_after_the_old_time_limit(): void
     {
         foreach (['get_orders', 'get_customer', 'get_address', 'get_invoices'] as $tool) {

@@ -16,6 +16,7 @@ return [
         'fallback_timeout_seconds' => 20,
     ],
     'waves' => [
+        'single_web_kb_query' => (bool) env('AGENT_SINGLE_WEB_KB_QUERY', true),
         'enabled' => (bool) env('AGENT_WAVES_ENABLED', true),
         'combined_initial_planning' => (bool) env('AGENT_COMBINED_INITIAL_PLANNING', true),
         'combined_post_research_answer' => (bool) env('AGENT_COMBINED_POST_RESEARCH_ANSWER', false),
@@ -29,7 +30,10 @@ return [
         'exact_embedding_timeout_seconds' => max(1, (int) env('AGENT_EXACT_EMBEDDING_TIMEOUT_SECONDS', 10)),
         'minimum_dispatch_seconds' => max(1, (int) env('AGENT_WAVE_MINIMUM_DISPATCH_SECONDS', 5)),
     ],
-    'progressive' => ['enabled' => (bool) env('AGENT_PROGRESSIVE_ANSWERS_ENABLED', true)],
+    'progressive' => [
+        'enabled' => (bool) env('AGENT_PROGRESSIVE_ANSWERS_ENABLED', true),
+        'research_results' => (bool) env('AGENT_PROGRESSIVE_RESEARCH_RESULTS', true),
+    ],
     'progressive_orders' => [
         'enabled' => (bool) env('AGENT_PROGRESSIVE_ORDERS', false),
         'contract' => json_decode((string) env('AGENT_PROGRESSIVE_ORDERS_CONTRACT', ''), true),

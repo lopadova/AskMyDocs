@@ -40,6 +40,8 @@ export function AgentResearchRibbon({
         : latest?.type === 'run.failed' || latest?.type === 'run.cancelled' ? 'failed'
             : answered || latest?.type === 'run.completed' || latest?.type === 'run.partial' ? 'settled'
                 : active ? 'active' : 'disconnected';
+    const [expanded, setExpanded] = useState(!answered);
+    useEffect(() => { if (answered) setExpanded(false); }, [answered]);
     const rows = researchActivityEntries(events, locale);
     const lane = useRef<HTMLDivElement>(null);
     const [capacity, setCapacity] = useState(MAX_VISIBLE_EVENTS);
@@ -72,6 +74,11 @@ export function AgentResearchRibbon({
 
     return (
         <section className="agent-research-ribbon" data-testid="agent-activity-bar" aria-label={title} data-state={state}>
+            <button type="button" className="agent-research-label" aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}>
+                {italian ? 'Avanzamento e fonti · non è la risposta finale' : 'Progress and sources · not the final answer'}
+            </button>
+            <div hidden={!expanded}>
             <div className="agent-research-strip">
                 <span className="agent-research-label"><Icon.Activity size={15} aria-hidden="true" />
                     <span>{italian ? 'Ricerca' : 'Research'}</span>
@@ -95,6 +102,7 @@ export function AgentResearchRibbon({
                     <Icon.Chevron size={14} />
                 </Button>
                 {information && <span className="agent-research-info">{information}</span>}
+            </div>
             </div>
             {showStatus && (
                 <div className="agent-research-progress">
@@ -232,6 +240,9 @@ function researchStatus(
     locale: 'it' | 'en',
 ): string {
     if (state !== 'active') return activityStage(events.at(-1), state, locale).title;
+    if ([...events].reverse().find(event => ['synthesis.started', 'research.started', 'research.queued', 'tool.started', 'wave.started'].includes(event.type))?.type === 'synthesis.started') {
+        return locale === 'it' ? 'Sto organizzando le idee…' : 'I’m organizing the findings…';
+    }
     const calls = pendingCalls(events);
     const names = [...new Set(calls.map((call) => {
         const name = typeof call.data.mcp_server_name === 'string' ? call.data.mcp_server_name : toolNameFor(call);
