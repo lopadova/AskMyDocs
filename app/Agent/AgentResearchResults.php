@@ -10,8 +10,9 @@ use App\Models\AgentRun;
 use App\Models\AgentToolExecution;
 use App\Pact\Native\TaskAccess;
 use App\Services\Chat\Reasoning\EvidenceProjector;
+use Illuminate\Support\Facades\DB;
 
-/** Projects source observations from the same transaction that adopts an execution. */
+/** Projects authorized preliminary observations after durable execution adoption. */
 final readonly class AgentResearchResults
 {
     public function __construct(
@@ -34,6 +35,68 @@ final readonly class AgentResearchResults
         } catch (\DomainException) {
             return;
         }
+        $review = app(AgentResearchReview::class);
+        if ($execution->status === 'completed' && $review->enabled($run)) {
+            // The execution and evidence are committed first. Do not hold the
+            // run lock while either model is working; siblings are already dispatched.
+            $tenant = $run->tenant_id;
+            $runId = $run->id;
+            $executionId = $execution->id;
+            DB::afterCommit(function () use ($tenant, $runId, $executionId, $observation): void {
+                try {
+                    $this->reviewAndPublish($tenant, $runId, $executionId, $observation);
+                } catch (\Throwable $exception) {
+                    \Illuminate\Support\Facades\Log::warning('Progressive research review unavailable', ['exception_class' => $exception::class]);
+                }
+            });
+            return;
+        }
+        $prepared = $this->prepare($run, $execution, $evidence, $observation);
+        $this->emit($run, $execution, $prepared);
+    }
+
+    private function reviewAndPublish(string $tenant, int $runId, int $executionId, array $observation): void
+    {
+        $run = AgentRun::query()->forTenant($tenant)->findOrFail($runId);
+        if ($run->isTerminal() || app(\App\Support\TenantContext::class)->current() !== $tenant) return;
+        $this->pact->assertRun($run);
+        $execution = $run->toolExecutions()->whereKey($executionId)->where('status', 'completed')->firstOrFail();
+        $prepared = $this->prepare($run, $execution, $this->snapshot($run), $observation);
+        $approved = app(AgentResearchReview::class)->assess($run, $execution, $prepared['candidates']);
+        if ($approved === []) return;
+        DB::transaction(function () use ($tenant, $runId, $executionId, $observation, $prepared, $approved): void {
+            $locked = AgentRun::query()->forTenant($tenant)->lockForUpdate()->findOrFail($runId);
+            if ($locked->isTerminal()) return;
+            $this->pact->assertRun($locked);
+            $execution = $locked->toolExecutions()->whereKey($executionId)->where('status', 'completed')->firstOrFail();
+            $latest = $this->prepare($locked, $execution, $this->snapshot($locked), $observation);
+            // A source that changed or was revoked during inference is never published.
+            if ($latest !== $prepared) return;
+            $selected = ['citations' => [], 'excerpts' => [], 'records' => [], 'summaries' => [],
+                'source' => $latest['source'], 'label' => $latest['label']];
+            $offset = count($latest['citations']);
+            foreach ($approved as $index => $summary) {
+                if ($index < $offset) {
+                    $selected['citations'][] = $latest['citations'][$index];
+                    $selected['excerpts'][] = $latest['excerpts'][$index];
+                } else {
+                    $selected['records'][] = $latest['records'][$index - $offset];
+                }
+                if (is_string($summary)) $selected['summaries'][] = $summary;
+            }
+            $this->emit($locked, $execution, $selected);
+        });
+    }
+
+    private function snapshot(AgentRun $run): AgentEvidenceEnvelope
+    {
+        $envelope = app(\App\Agent\Evidence\AgentEvidenceFactory::class)->empty();
+        $envelope->import((array) data_get($run->result_json, 'evidence', []));
+        return $envelope;
+    }
+
+    private function prepare(AgentRun $run, AgentToolExecution $execution, AgentEvidenceEnvelope $evidence, array $observation): array
+    {
         $success = $execution->status === 'completed';
         $documentIds = is_array($observation['documents'] ?? null) ? array_column($observation['documents'], 'document_id') : [];
         $snapshot = $evidence->jsonSerialize();
@@ -45,7 +108,7 @@ final readonly class AgentResearchResults
         ], allowDocumentExpansion: false) : ['documents' => [], 'api_tools' => []];
 
         $italian = str_starts_with($run->locale, 'it');
-        $citations = $excerpts = [];
+        $citations = $excerpts = $candidates = [];
         foreach (array_slice($safe['documents'], 0, 3) as $document) {
             $chunk = $document['evidence'][0] ?? [];
             $title = (string) ($chunk['source_title'] ?? $document['title'] ?? ($italian ? 'Documento' : 'Document'));
@@ -56,6 +119,9 @@ final readonly class AgentResearchResults
             $citations[] = ['document_id' => $document['document_id'], 'title' => $title,
                 'project_key' => $document['project_key'] ?? $run->project_key, 'origin' => 'primary',
                 'chunks' => [['chunk_id' => $chunk['chunk_id'], 'evidence_hash' => $chunk['evidence_hash'], 'snippet' => $snippet]]];
+            $candidates[] = ['kind' => 'document', 'title' => $title,
+                'passage' => mb_substr((string) ($chunk['content'] ?? ''), 0, 1800),
+                'source_date' => $document['source_date'] ?? null];
             $excerpts[] = '**'.$this->literal($title)."**\n\n> ".$this->literal($snippet);
         }
 
@@ -64,11 +130,22 @@ final readonly class AgentResearchResults
             ? $this->records($tool, $run, $execution) : [];
         // A successful HTTP response alone does not establish a useful observation.
         // Keep wrong-record or unstructured results out of the preliminary chat.
-        if ($success && $records === [] && $citations === []) return;
+
         $source = $tool === null ? [] : array_intersect_key($tool,
             array_flip(['execution_id', 'tool', 'display_name', 'kind', 'evidence_hash', 'retrieved_at']));
         $label = (string) ($source['display_name'] ?? $observation['tool_display_name'] ?? ($italian ? 'Fonte' : 'Source'));
-        $parts = $excerpts;
+        foreach ($records as $record) $candidates[] = ['kind' => 'record', 'source' => $label, 'retrieved_at' => $source['retrieved_at'] ?? null, 'record' => $record];
+        return compact('citations', 'excerpts', 'records', 'source', 'label', 'candidates');
+    }
+
+    private function emit(AgentRun $run, AgentToolExecution $execution, array $prepared): void
+    {
+        ['citations' => $citations, 'excerpts' => $excerpts, 'records' => $records, 'source' => $source, 'label' => $label] = $prepared;
+        $success = $execution->status === 'completed';
+        if ($success && $records === [] && $citations === []) return;
+        $italian = str_starts_with($run->locale, 'it');
+        $summaries = $prepared['summaries'] ?? [];
+        $parts = [...array_map(fn (string $summary) => $this->literal($summary), $summaries), ...$excerpts];
         foreach ($records as $record) {
             $parts[] = implode("\n", array_map(fn (string $field, mixed $value): string => '- **'.$this->literal($field).':** '
                 .$this->literal(is_bool($value) ? ($value ? ($italian ? 'Sì' : 'Yes') : 'No') : (string) $value), array_keys($record), $record));
@@ -81,7 +158,7 @@ final readonly class AgentResearchResults
         $this->events->publish($run, 'research.result', data: [
             'execution_id' => $execution->id, 'status' => $execution->status, 'message_id' => $message?->id,
             'reply_to_user_message_id' => data_get($run->input_json, 'user_message_id'),
-            'text' => $text, 'source' => $source, 'citations' => $citations, 'records' => $records,
+            'text' => $text, 'source' => $source, 'citations' => $citations, 'records' => $records, 'summaries' => $summaries,
         ]);
     }
 

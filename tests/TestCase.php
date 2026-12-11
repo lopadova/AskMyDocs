@@ -74,6 +74,9 @@ abstract class TestCase extends OrchestraTestCase
         // serial-contract fixtures explicitly exercise the rollback path; wave
         // integration tests enable the new coordinator themselves.
         $app['config']->set('agent.waves.enabled', false);
+        // Existing provider fixtures are intentionally deterministic. Dedicated
+        // progressive review tests explicitly opt in with mocked providers.
+        $app['config']->set('agent.progressive.review.enabled', false);
         // Manual registration (instead of getPackageProviders) avoids
         // ProviderRepository's is_writable() check that fails on Windows
         // for paths containing spaces.

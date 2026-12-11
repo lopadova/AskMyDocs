@@ -28,6 +28,7 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="AGENT_PROGRESSIVE_REVIEW" value="false"/>
         <!-- Legacy transport fixtures opt out; dedicated reasoning tests explicitly enable these. -->
         <env name="CHAT_REASONING_ENABLED" value="false"/>
         <!-- Legacy fixtures retain the old policy; verified memory tests opt in. -->

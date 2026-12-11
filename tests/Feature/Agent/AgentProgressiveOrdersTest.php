@@ -182,10 +182,11 @@ final class AgentProgressiveOrdersTest extends TestCase
     #[TestWith([false, true])]
     #[TestWith([true, true])]
     #[TestWith([false, false])]
-    public function test_standard_wave_publishes_the_first_order_while_the_knowledge_base_is_running(bool $wrongRecord, bool $publishResearch): void
+    #[TestWith([false, true, true])]
+    public function test_standard_wave_publishes_the_first_order_while_the_knowledge_base_is_running(bool $wrongRecord, bool $publishResearch, bool $review = false): void
     {
         [$user, $conversation] = $this->fixture(false);
-        config(['agent.progressive.research_results' => $publishResearch, 'agent.progressive_orders.enabled' => false, 'agent.waves.combined_initial_planning' => false,
+        config(['agent.progressive.review.enabled' => $review, 'agent.progressive.research_results' => $publishResearch, 'agent.progressive_orders.enabled' => false, 'agent.waves.combined_initial_planning' => false,
             'agent.planner.mode' => 'classic', 'kb.investigation.enabled' => true, 'reasoning.enabled' => true]);
         $this->email('Yesterday’s update', "Order A-101: Pending\n> Order B-102: Shipped");
         $this->email('Orders A-101 and C-103', "Order X-910: Shipped\nC-103 was discussed.\nOrder C-103: Pending\nOrder C-103: Shipped");
@@ -193,7 +194,8 @@ final class AgentProgressiveOrdersTest extends TestCase
         $ids = ['A-101', 'B-102', 'C-103'];
         $tasks = ['topic' => 'orders', 'identifiers' => $ids, 'aspect' => 'status', 'fields' => ['status'],
             'deliverable' => ['kind' => 'answer', 'quantity' => null, 'freshness' => 'current']];
-        $calls = $provider = [];
+        $calls = $provider = $reviewedKinds = [];
+        $summaryCalls = 0;
         $ai = Mockery::mock(AiManager::class);
         $ai->shouldReceive('chatWithProvider')->andReturnUsing(function () use ($tasks, $ids, &$provider) {
             $provider[] = 'interpretation';
@@ -206,7 +208,11 @@ final class AgentProgressiveOrdersTest extends TestCase
                 'follow_up_target' => 'sources', 'deliverable' => $tasks['deliverable'], 'transition' => 'new',
                 'resolved_references' => [], 'needs_clarification' => false, 'clarification' => '']), 'fixture', 'fixture');
         });
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function ($system, $messages, $options) use ($ids, &$provider, &$calls) {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function ($system, $messages, $options) use ($ids, &$provider, &$calls, &$summaryCalls) {
+            if (($options['response_format']['type'] ?? null) === 'json_object') {
+                $summaryCalls++;
+                return new AiResponse('{"summaries":[{"index":0,"text":"The order has a recorded status."}]}', 'fixture', 'quick-fixture');
+            }
             $name = data_get($options, 'tool_choice.function.name');
             $provider[] = $name;
             if ($name === 'submit_agent_plan') {
@@ -235,7 +241,13 @@ final class AgentProgressiveOrdersTest extends TestCase
             return new SearchResult(collect(), collect(), collect());
         });
         $this->app->instance(ChatRetrievalService::class, $retrieval);
-        Http::fake(function ($request) use (&$calls, $wrongRecord) {
+        Http::fake(function ($request) use (&$calls, $wrongRecord, &$reviewedKinds) {
+            if (str_contains($request->url(), 'openrouter.ai/api/alpha/decisions')) {
+                $reviewedKinds[] = array_column($request['state']['candidates'], 'kind');
+                $answers = [];
+                foreach ($request['questions'] as $key => $question) $answers[$key] = ['type' => 'noul', 'noul' => .99];
+                return Http::response(['id' => 'review-fixture', 'model' => 'quick-decision', 'answers' => $answers]);
+            }
             parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
             $id = $query['id'] ?? '';
             $calls[] = $id;
@@ -253,6 +265,13 @@ final class AgentProgressiveOrdersTest extends TestCase
         $this->deliver($run, $user);
         $this->assertArrayNotHasKey(AgentProgressiveOrders::STATE, $run->result_json);
         $this->assertSame(['A-101', 'B-102', 'C-103', 'C-103'], $calls);
+        $this->assertSame(1, $run->toolExecutions()->where('tool_name', 'search_knowledge_base')->where('status', 'completed')->count());
+        if ($review) {
+            $this->assertContains('record', array_merge(...$reviewedKinds));
+            $this->assertContains('document', array_merge(...$reviewedKinds));
+            $this->assertCount(3, $reviewedKinds);
+            $this->assertSame(3, $summaryCalls);
+        }
         $this->assertSame(['interpretation', 'submit_agent_plan', 'submit_agent_plan', 'submit_agent_answer'], $provider);
         $this->poll($run)->assertOk()->assertDontSee('research.orders')->assertDontSee('WRONG-999');
         $this->assertNotNull($firstObserved);
@@ -260,6 +279,7 @@ final class AgentProgressiveOrdersTest extends TestCase
             $firstResult = collect($duringLookup)->where('type', 'research.result')->sole();
             $this->assertSame(['order_code' => 'A-101', 'order_status' => 'Shipped'], $firstResult['data']['records'][0]);
             $this->assertArrayNotHasKey('private', $firstResult['data']['records'][0]);
+            if ($review) $this->assertSame(['The order has a recorded status.'], $firstResult['data']['summaries']);
         } else {
             $this->assertEmpty(collect($duringLookup)->where('type', 'research.result'));
             $this->assertSame(0, $conversation->messages()->where('metadata->session_interim', true)->count());
@@ -268,8 +288,66 @@ final class AgentProgressiveOrdersTest extends TestCase
         if (getenv('ORDER_FIXTURE_TIMING') && $publishResearch) {
             fwrite(STDERR, sprintf("\nStandard wave: first order observed by %.1f ms, worker final %.1f ms, API %d, KB 1, provider %d.\n",
                 $firstObserved, (hrtime(true) - $start) / 1e6, count($calls), count($provider)));
+            fwrite(STDERR, sprintf("Progressive review: %d summary, %d decision calls.\n", $summaryCalls, count($reviewedKinds)));
             $this->printSpans($run);
         }
+    }
+
+    public function test_fast_review_independently_accepts_relevant_sources_and_rejects_unsupported_summaries(): void
+    {
+        [$user, $conversation] = $this->fixture(false);
+        $run = $this->startTurn($conversation);
+        $execution = $run->toolExecutions()->create(['logical_index' => 1, 'tool_name' => 'search_knowledge_base',
+            'tool_kind' => 'knowledge', 'status' => 'completed', 'completed_at' => now()]);
+        config(['agent.progressive.review.max_results' => 1]);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->once()->andReturn(new AiResponse(json_encode(['summaries' => [
+            ['index' => 0, 'text' => 'The client confirmed receipt.'],
+            ['index' => 1, 'text' => 'Refund paid in full.'],
+            ['index' => 2, 'text' => 'Order B is shipped.'],
+        ]]), 'fake', 'fast-fake'));
+        $this->app->instance(AiManager::class, $ai);
+        Http::preventStrayRequests();
+        Http::fake(['https://openrouter.ai/api/alpha/decisions' => function ($request) {
+            $this->assertSame(['relevant_0', 'summary_0', 'relevant_1', 'summary_1', 'relevant_2', 'summary_2'],
+                array_keys($request['questions']));
+            $answers = [];
+            foreach ($request['questions'] as $key => $_) {
+                $answers[$key] = ['type' => 'noul', 'noul' => match ($key) {
+                    'relevant_1' => .01, 'summary_2' => .50, default => .99,
+                }];
+            }
+            return Http::response(['id' => 'test', 'model' => 'fake-jev', 'answers' => $answers]);
+        }]);
+        $candidates = [
+            ['kind' => 'document', 'passage' => 'The client confirmed receipt.'],
+            ['kind' => 'document', 'passage' => 'Unrelated weather report.'],
+            ['kind' => 'record', 'record' => ['id' => 'B-102', 'status' => 'Pending']],
+        ];
+        $review = app(\App\Agent\AgentResearchReview::class);
+        $this->assertSame([0 => 'The client confirmed receipt.', 2 => null], $review->assess($run, $execution, $candidates));
+        $this->assertSame([], $review->assess($run, $execution, $candidates));
+        $sibling = $run->toolExecutions()->create(['logical_index' => 2, 'tool_name' => 'get_order',
+            'tool_kind' => 'api', 'status' => 'completed', 'completed_at' => now()]);
+        $this->assertSame([], $review->assess($run, $sibling, $candidates));
+        Http::assertSentCount(1);
+    }
+
+    public function test_fast_review_with_failed_decision_never_releases_proposed_text(): void
+    {
+        [$user, $conversation] = $this->fixture(false);
+        $run = $this->startTurn($conversation);
+        $execution = $run->toolExecutions()->create(['logical_index' => 1, 'tool_name' => 'get_order',
+            'tool_kind' => 'api', 'status' => 'completed', 'completed_at' => now()]);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->once()->andReturn(new AiResponse(
+            '{"summaries":[{"index":0,"text":"Unsupported refund."}]}', 'fake', 'fast-fake'));
+        $this->app->instance(AiManager::class, $ai);
+        Http::preventStrayRequests();
+        Http::fake(['https://openrouter.ai/api/alpha/decisions' => Http::response([], 503)]);
+        $review = app(\App\Agent\AgentResearchReview::class);
+        $this->assertSame([], $review->assess($run, $execution, [['kind' => 'record', 'record' => ['id' => 'A-101']]]));
+        Http::assertSentCount(1);
     }
 
     public function test_worker_redelivery_keeps_an_adopted_execution_and_does_not_repeat_the_open_wave(): void

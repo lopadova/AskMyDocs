@@ -33,6 +33,12 @@ return [
     'progressive' => [
         'enabled' => (bool) env('AGENT_PROGRESSIVE_ANSWERS_ENABLED', true),
         'research_results' => (bool) env('AGENT_PROGRESSIVE_RESEARCH_RESULTS', true),
+        'review' => [
+            'enabled' => (bool) env('AGENT_PROGRESSIVE_REVIEW', true),
+            'model' => env('AGENT_PROGRESSIVE_SUMMARY_MODEL'),
+            'timeout_seconds' => (int) env('AGENT_PROGRESSIVE_SUMMARY_TIMEOUT', 3),
+            'max_results' => (int) env('AGENT_PROGRESSIVE_REVIEW_MAX_RESULTS', 4),
+        ],
     ],
     'progressive_orders' => [
         'enabled' => (bool) env('AGENT_PROGRESSIVE_ORDERS', false),

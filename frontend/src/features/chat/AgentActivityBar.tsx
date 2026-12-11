@@ -502,7 +502,7 @@ export function AgentActivityBar({
 
 const inlineEventTypes = new Set([
     'retrieval.started', 'retrieval.completed', 'retrieval.failed',
-    'research.planned', 'research.task', 'research.source_received', 'research.findings',
+    'research.planned', 'research.task', 'research.source_received', 'research.findings', 'research.result',
     'tool.started', 'tool.completed', 'tool.failed', 'synthesis.started',
 ]);
 
@@ -531,6 +531,10 @@ export function researchActivityEntries(events: AgentRunEvent[], locale: 'it' | 
             return [finding];
         });
         if (event.type === 'research.findings' && eventFindings.length === 0) return [];
+        const summaries = event.type === 'research.result' && Array.isArray(event.data.summaries)
+            ? event.data.summaries.filter((value): value is string => typeof value === 'string' && value.trim() !== '').slice(0, 5)
+            : [];
+        if (event.type === 'research.result' && summaries.length === 0) return [];
         const stage = researchTimelineStage(event, locale);
         const task = tasks.find(({ id }) => id === event.data.research_flow_id);
         const name = toolNameFor(event);
@@ -552,8 +556,12 @@ export function researchActivityEntries(events: AgentRunEvent[], locale: 'it' | 
             kind = 'documents';
         }
         if (event.type === 'retrieval.started') label = italian ? 'Cerca fonti' : 'Find sources';
+        if (summaries.length > 0) {
+            label = italian ? 'Riassunto verificato' : 'Verified summary';
+            kind = 'documents';
+        }
         if (event.type === 'synthesis.started') label = italian ? 'Sintesi' : 'Synthesis';
-        const detail = event.type === 'tool.started'
+        const detail = summaries.length > 0 ? summaries.join(' · ') : event.type === 'tool.started'
             ? [stage.detail, stringValue(event.data.purpose) ?? task?.question].filter(Boolean).join(' · ')
             : event.type === 'research.task' ? task?.question ?? stage.detail : stage.detail;
 
@@ -583,6 +591,9 @@ function researchTimelineStage(event: AgentRunEvent, locale: 'it' | 'en'): Activ
     const italian = locale === 'it';
     const stage = activityStage(event, 'active', locale);
     const name = [stringValue(event.data.mcp_server_name), toolNameFor(event)].filter(Boolean).join(' · ');
+    if (event.type === 'research.result') return {
+        kind: 'documents', title: italian ? 'Evidenza preliminare verificata' : 'Verified preliminary evidence', detail: '',
+    };
     if (event.type === 'research.findings') return { ...stage, kind: 'ready' };
     if (event.type === 'tool.started') {
         return { ...stage, detail: name || event.message || '' };

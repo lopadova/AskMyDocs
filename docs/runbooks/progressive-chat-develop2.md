@@ -34,7 +34,13 @@ search or authorization path.
   Live records must have identity fields; when explicit current targets are present
   in the request arguments, wrong identities are withheld. A transport success is
   not a semantic guarantee: final claim verification remains authoritative.
-  Partial extraction is literal evidence, not an independent generated conclusion.
+  For ordinary web turns, a small chat model proposes a bounded summary for
+  each admissible candidate; a separate progressive JEV profile decides
+  relevance/coherence and whether the proposed text is fully entailed. Only
+  confidently relevant source candidates are displayed. Unsupported summaries
+  fall back to literal evidence only if relevance was accepted; missing,
+  uncertain or failed relevance suppresses the preview. Final synthesis still
+  independently grounds its claims against the full authorized evidence.
 - Interim messages are explicitly not the final response. Research status and
   source details are expandable, the synthesis phase is marked “Sto organizzando
   le idee…”, and the panel collapses once the final answer arrives. Reloaded answers
@@ -88,6 +94,47 @@ rows, event storage and run result JSON carry the additional information.
   events and result-status fields require no down migration. Restart workers and
   clear/rebuild configuration and frontend assets using the standard release
   process. A live rollback with active real-data runs has not been attempted.
+
+### Additional review-stage measurements
+
+The ordinary web controller fixture enables review only with mocked chat and
+decision providers. It observes the first accepted record/summary by 50.8 ms
+and final completion at 481.4 ms (one local sample; the mocked provider performs
+no real inference). Actual durable execution counts: 1 KB search, 4 API
+attempts including the retry, 4 original planner/interpreter/final calls plus
+3 quick summary proposals and 3 independent decisions (two valid API results
+and one KB result; the failed API result is not model-reviewed). The fixture
+asserts the KB search executes exactly once, both source kinds are reviewed,
+and the provisional generated summary appears before the KB returns.
+
+Budget: `AGENT_PROGRESSIVE_REVIEW_MAX_RESULTS=4` by default, one durable
+reservation per completed execution, at most five candidates per review,
+one bounded proposal and one decision with no decision retries. The default
+summary deadline is 3 seconds and `JEV_PROGRESSIVE_TIMEOUT=3` seconds.
+Provider-specific fast defaults include GPT-4o-mini and Gemini Flash;
+`AGENT_PROGRESSIVE_SUMMARY_MODEL` can override the stage default, subject to
+the existing explicit tenant model governance. `JEV_PROGRESSIVE_MODEL`
+selects the decision model. The proposal happens only after the execution
+and evidence commit, not before the initial wave dispatch, and it holds no
+run transaction open while inference runs. The parent callback is bounded
+but may delay adoption of a later sibling or dispatch of a subsequent batch;
+real-provider latency and cost remain unmeasured. A second ACL check before
+publication rejects changed or revoked sources. No retry on uncertain
+dispatch, no model calls when quota/deadline is exhausted, and no hidden
+provider use in tests.
+
+`AGENT_PROGRESSIVE_REVIEW=false` restores the preceding literal-only preview;
+`AGENT_PROGRESSIVE_RESEARCH_RESULTS=false` suppresses previews completely.
+No migration. The new flag defaults to enabled in normal runtime and is
+explicitly disabled in ordinary tests, except dedicated mocks.
+
+Browser smoke test: `node scripts/qa/progressive-review-browser.mjs`.
+Runs real headless Chromium against the actual React MessageThread with
+synthetic events/messages; it uses a loopback-only Vite process, blocks all
+non-loopback browser requests, and does not start Laravel or access a DB.
+It verifies concurrent status, interim message, verified summary popover,
+synthesis banner, final collapse and reopen. Full stack browser integration
+against a seeded backend and real-provider quality remain unvalidated.
 
 Never point Laravel's E2E reset endpoint at a real database. The full real-browser
 integration and provider-quality evaluation need a dedicated synthetic

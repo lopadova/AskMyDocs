@@ -94,6 +94,18 @@ describe('MessageThread agent activity', () => {
         expect(openSource).toHaveBeenCalledWith(expect.objectContaining({ document_id: 11 }));
     });
 
+    it('shows independently reviewed summaries in the expandable research panel', () => {
+        const user = message(10, 'user', 'Controlla ordine', { agent_run_id: 'run-1' });
+        const result = { ...completedEvent, type: 'research.result', data: {
+            execution_id: 1, summaries: ['Il sistema registra l’ordine come spedito.'],
+        } };
+        renderThread(<MessageThread conversationId={1} messages={[user]} sdkStatus="streaming"
+            activeAgentRunId="run-1" agentEvents={[result]} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Riassunto verificato' }));
+        expect(screen.getByRole('dialog', { name: 'Evidenza preliminare verificata' }))
+            .toHaveTextContent('Il sistema registra l’ordine come spedito.');
+    });
+
     it('groups parallel calls and removes each one as its result arrives', () => {
         const user = message(10, 'user', 'Controlla ordini e reso', { agent_run_id: 'run-1' });
         const first = { ...completedEvent, type: 'tool.started', sequence: 1, conversation_id: 4,

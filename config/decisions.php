@@ -10,6 +10,11 @@ return [
     // Keep complete originals and contradictions; never truncate them to fit.
     'max_state_bytes' => (int) env('DECISION_MAX_STATE_BYTES', 131072),
     'models' => [
+        'progressive_jev' => [
+            'driver' => \App\Decisions\Models\JevDecisionModel::class,
+            'model' => env('JEV_PROGRESSIVE_MODEL', 'typesafe/jev-1.13'),
+            'timeout' => max(1, min(5, (int) env('JEV_PROGRESSIVE_TIMEOUT', 3))),
+        ],
         // Knowledge thresholds are measured against this snapshot, independently
         // of other decision consumers. A model change requires recalibration.
         'knowledge_jev' => [
