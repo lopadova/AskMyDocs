@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe('durable chat activity recovery', () => {
-    it('keeps both watches open and loads an interim reply before either turn completes', async () => {
+    it('shows a completed source while research continues and accepts another question', async () => {
         const launch = (id: number) => ({
             ...snapshot('queued').run!,
             concurrent_session: true,
@@ -45,12 +45,14 @@ describe('durable chat activity recovery', () => {
         const chat = session();
         chat.attach();
         await chat.sendMessage({ text: first.user_message.content }, { filters: {} });
+        const interim = { ...reply, id: 2, content: 'Order ORD-1042 · shipped', metadata: { session_interim: true } };
+        vi.mocked(chatApi.listMessages).mockResolvedValue([first.user_message, interim]);
+        event(first, 1, 'research.result', { message_id: interim.id });
+        await waitFor(() => expect(chat.store.getState().messages).toEqual([first.user_message, interim]));
+        expect(chat.store.getState().status).toBe('streaming');
         await chat.sendMessage({ text: second.user_message.content }, { filters: {} });
         expect(chat.store.getState().sessionRuns.map((run) => run.run_id)).toEqual([first.run_id, second.run_id]);
-        const interim = { ...reply, id: 2, content: 'What we already know', metadata: { session_interim: true } };
-        vi.mocked(chatApi.listMessages).mockResolvedValue([first.user_message, interim]);
-        event(first, 1, 'research.queued', { interim_reply: true });
-        await waitFor(() => expect(chat.store.getState().messages).toEqual([first.user_message, interim, second.user_message]));
+        expect(chat.store.getState().messages).toEqual([first.user_message, interim, second.user_message]);
         const secondReply = { ...reply, id: 4, content: 'Answer from retained evidence' };
         vi.mocked(chatApi.listMessages).mockResolvedValue([first.user_message, interim, second.user_message, secondReply]);
         event(second, 1, 'run.completed');

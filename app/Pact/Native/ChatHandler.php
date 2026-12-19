@@ -56,7 +56,7 @@ final readonly class ChatHandler implements AgentHandler
         if ($question === '') {
             return $this->error('INVALID_INPUT', 'Inserisci una domanda.');
         }
-        $initialId = $this->runId($context, 'initial');
+        $initialId = $this->runId($context->taskId, 'initial');
         $previous = $this->findRun($subject, $context->taskId, (string) ($context->checkpoint['host_run'] ?? $initialId));
         $clarification = $context->checkpoint['host_question'] ?? null;
         if (is_string($clarification) && array_key_exists($clarification, $context->answers)) {
@@ -64,7 +64,7 @@ final readonly class ChatHandler implements AgentHandler
             if ($previous === null || ! is_string($answer) || trim($answer) === '' || mb_strlen($answer) > 2000) {
                 return $this->error('INVALID_ANSWER', 'Il chiarimento deve contenere da 1 a 2000 caratteri.');
             }
-            $run = $this->start($context, $subject, $user, $this->runId($context, $clarification), trim($answer), $previous);
+            $run = $this->start($context, $subject, $user, $this->runId($context->taskId, $clarification), trim($answer), $previous);
         } else {
             $run = $previous ?? $this->start($context, $subject, $user, $initialId, $question);
         }
@@ -84,7 +84,7 @@ final readonly class ChatHandler implements AgentHandler
             if ($task->state !== 'TASK_STATE_WORKING' || $subject->authorizedUser() === null || ! $this->access->permits($task)) {
                 throw new \DomainException('The PACT task is no longer active.');
             }
-            return DB::transaction(function () use ($context, $subject, $user, $id, $question, $previous): AgentRun {
+            return DB::transaction(function () use ($context, $subject, $user, $id, $question, $previous, $task): AgentRun {
                 $existing = $this->findRun($subject, $context->taskId, $id);
                 if ($existing !== null) {
                     return $existing;
@@ -99,10 +99,7 @@ final readonly class ChatHandler implements AgentHandler
                     $tenant->set($subject->tenant_id);
                     $connector->set($subject->tenant_id);
                     app(TenantContextBridge::class)->syncFromHost();
-                    $conversation = $previous === null
-                        ? $user->conversations()->create(['tenant_id' => $subject->tenant_id, 'project_key' => $subject->project_key, 'title' => 'Incarico PACT'])
-                        : Conversation::query()->forTenant($subject->tenant_id)->where('user_id', $user->id)
-                            ->where('project_key', $subject->project_key)->findOrFail($previous->conversation_id);
+                    $conversation = $this->conversation($task, $subject, $user, $previous);
                     $text = $this->redactor->redact($question);
                     $execution = $this->contexts->forUser($user, $subject->project_key, runId: $id);
                     $sessionEvidence = (bool) config('agent.waves.enabled', true);
@@ -120,6 +117,30 @@ final readonly class ChatHandler implements AgentHandler
                 }
             });
         });
+    }
+
+    private function conversation(Task $task, Subject $subject, User $user, ?AgentRun $previous): Conversation
+    {
+        $rootId = $task->checkpoint['askmydocs_research_root'] ?? $task->id;
+        $root = $rootId === $task->id ? $task : Task::query()->where('connection_id', $task->connection_id)
+            ->where('user_id', $task->user_id)->where('federation_id', $task->federation_id)->lockForUpdate()->findOrFail($rootId);
+        if (! $this->access->permits($root)) {
+            throw new \DomainException('The PACT conversation is no longer available.');
+        }
+        $conversationId = $root->checkpoint['askmydocs_conversation_id'] ?? $previous?->conversation_id
+            ?? $this->findRun($subject, $root->id, $this->runId($root->id, 'initial'))?->conversation_id;
+        if ($conversationId !== null) {
+            return Conversation::query()->forTenant($subject->tenant_id)->where('user_id', $user->id)
+                ->where('project_key', $subject->project_key)->findOrFail($conversationId);
+        }
+
+        $conversation = $user->conversations()->create([
+            'tenant_id' => $subject->tenant_id, 'project_key' => $subject->project_key, 'title' => 'Incarico PACT',
+        ]);
+        $root->checkpoint = [...$root->checkpoint, 'askmydocs_conversation_id' => $conversation->id];
+        $root->save();
+
+        return $conversation;
     }
 
     private function observe(AgentContext $context, AgentRun $run): AgentResult
@@ -204,9 +225,9 @@ final readonly class ChatHandler implements AgentHandler
             ->where('run_id', $id)->first();
     }
 
-    private function runId(AgentContext $context, string $turn): string
+    private function runId(string $taskId, string $turn): string
     {
-        return Uuid::uuid5(Uuid::NAMESPACE_URL, 'askmydocs/pact/'.$context->taskId.'/'.$turn)->toString();
+        return Uuid::uuid5(Uuid::NAMESPACE_URL, 'askmydocs/pact/'.$taskId.'/'.$turn)->toString();
     }
 
     private function error(string $code, string $message, bool $retryable = false): AgentResult
