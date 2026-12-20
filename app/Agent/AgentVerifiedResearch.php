@@ -35,7 +35,7 @@ final readonly class AgentVerifiedResearch
 
     public function enabled(AgentRun $run): bool
     {
-        return $run->usesConcurrentSession() && $run->channel === 'chat' && $run->conversation_id !== null
+        return $run->usesSessionEvidence() && $run->channel === 'chat' && $run->conversation_id !== null
             && data_get($run->input_json, self::STATE) === true
             && ! isset($run->result_json[AgentProgressiveOrders::STATE])
             && ! isset($run->result_json['initial_plan']['two_call_kind']);
@@ -44,7 +44,8 @@ final readonly class AgentVerifiedResearch
     /** The observation has already been durably adopted. No model call runs under the run's DB lock. */
     public function observe(AgentRun $run, AgentToolExecution $execution, array $evidence, array $observation): void
     {
-        if (! $this->enabled($run) || $execution->status !== 'completed') {
+        if (! $this->enabled($run) || $execution->status !== 'completed'
+            || (! $run->usesConcurrentSession() && app(AgentRunDeadline::class)->skip($run, 'verified_research_reserve_final', 45))) {
             return;
         }
         $ids = array_column($observation['documents'] ?? [], 'document_id');
@@ -78,6 +79,8 @@ final readonly class AgentVerifiedResearch
         // Retained observations, and any successfully recovered observation whose
         // worker was interrupted before review, must also be evaluated for THIS question.
         for ($batch = 0; $batch < 2; $batch++) {
+            if (data_get($run->result_json, self::STATE.'.claims')
+                && app(AgentRunDeadline::class)->skip($run, 'verified_research_reserve_final', 45)) break;
             if (! $this->review($run, $evidence, null)) break;
         }
         $run->refresh();
@@ -236,7 +239,7 @@ final readonly class AgentVerifiedResearch
             foreach ($checks as $key => [$question, $yes, $no]) {
                 $decision = $decision->yesNo($key, $question, ['true' => $yes, 'false' => $no]);
             }
-            $result = $this->diagnostics->measure($run, 'provider.decision', fn () => $decision->decide(),
+            $result = $this->diagnostics->measure($run, 'provider.decision', fn () => $decision->decideIndependently(),
                 $this->diagnostics->decisionMetadata($operation));
             $threshold = (float) config('reasoning.threshold', .8);
             $accepted = [];

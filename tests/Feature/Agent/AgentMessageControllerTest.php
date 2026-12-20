@@ -142,7 +142,8 @@ final class AgentMessageControllerTest extends TestCase
         bool $formatOnly = false, bool $probe = false, bool $searchMissing = false, bool $coverageGap = false): void
     {
         Queue::fake();
-        config(['agent.waves.enabled' => true, 'agent.concurrent_session' => false, 'reasoning.enabled' => true, 'reasoning.selective_validation' => $coverageGap,
+        config(['agent.waves.enabled' => true, 'agent.concurrent_session' => false, 'agent.verified_research.enabled' => false,
+            'reasoning.enabled' => true, 'reasoning.selective_validation' => $coverageGap,
             'agent.grounding.enabled' => false, 'kb.investigation.enabled' => false]);
         app(TenantContext::class)->set('acme');
         $user = $this->user('session-document@example.com');
@@ -466,14 +467,19 @@ final class AgentMessageControllerTest extends TestCase
 
     public static function verifiedResearchFinalAnswers(): array
     {
-        return ['supported final answer' => [false], 'unsupported final answer falls back to verified facts' => [true]];
+        return [
+            'concurrent session with supported final answer' => [true, false],
+            'concurrent session with unsupported final answer' => [true, true],
+            'single worker with supported final answer' => [false, false],
+            'single worker with unsupported final answer' => [false, true],
+        ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $unsupportedAnswer): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer): void
     {
         Queue::fake();
-        config(['agent.concurrent_session' => true, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
+        config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
             'reasoning.enabled' => true, 'reasoning.selective_validation' => true, 'kb.investigation.enabled' => false,
             'ai.providers.openrouter.key' => 'test']);
         app(TenantContext::class)->set('acme');
@@ -561,8 +567,9 @@ final class AgentMessageControllerTest extends TestCase
         });
         $this->app->instance(AiManager::class, $ai);
         $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])
-            ->assertAccepted()->assertJsonPath('concurrent_session', true);
+            ->assertAccepted();
         $run = AgentRun::query()->where('run_id', $response->json('run_id'))->firstOrFail();
+        $this->assertSame($concurrent, $run->usesConcurrentSession());
         $this->assertTrue(data_get($run->input_json, 'verified_research'));
         $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
             'action' => 'research', 'requires_research' => true, 'follow_up_target' => 'sources']]]);
