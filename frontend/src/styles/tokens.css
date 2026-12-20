@@ -1261,6 +1261,27 @@ textarea:focus-visible {
   max-width: 860px;
   margin: 0 auto;
 }
+/* Findings are subordinate to the final assistant answer. */
+.chat-research-update {
+  margin: 0 0 12px;
+  margin-inline-start: clamp(0px, 4vw, 40px);
+  padding: 10px 14px;
+  border-inline-start: 2px solid var(--border);
+  max-width: 75ch;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+.chat-research-update-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.chat-research-update-body { color: var(--foreground); }
+.chat-research-update-body p { margin: 0 0 5px; }
+.chat-research-update-details { margin-top: 5px; }
+.chat-research-update-details > summary { cursor: pointer; font-size: 0.75rem; }
+.chat-research-update-details .chat-citations { margin-top: 8px; }
+
 .chat-reply-context {
   max-width: 75ch;
   margin: 0 0 4px;

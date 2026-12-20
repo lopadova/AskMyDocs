@@ -464,6 +464,129 @@ final class AgentMessageControllerTest extends TestCase
             : [[0, false], [2, true], [1, true], [1, true], [3, true], [2, true], [1, false], [2, false]], $answers);
     }
 
+    public static function verifiedResearchFinalAnswers(): array
+    {
+        return ['supported final answer' => [false], 'unsupported final answer falls back to verified facts' => [true]];
+    }
+
+    #[DataProvider('verifiedResearchFinalAnswers')]
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $unsupportedAnswer): void
+    {
+        Queue::fake();
+        config(['agent.concurrent_session' => true, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
+            'reasoning.enabled' => true, 'reasoning.selective_validation' => true, 'kb.investigation.enabled' => false,
+            'ai.providers.openrouter.key' => 'test']);
+        app(TenantContext::class)->set('acme');
+        $user = $this->user('verified-research@example.com');
+        ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
+        $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
+        $conversation->messages()->create(['role' => 'user', 'content' => 'Ho fatto un acquisto come ospite.']);
+        $question = 'Come procedo per il reso e le istruzioni?';
+        $facts = ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.',
+            'Dopo la richiesta di reso le istruzioni arrivano via email.'];
+        $payment = 'PayPal è disponibile in caso di pagamento rifiutato.';
+        $sources = [];
+        foreach ([$facts[0], $payment, $facts[1]] as $index => $content) {
+            $document = KnowledgeDocument::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'source_type' => 'pdf',
+                'title' => 'Manuale '.$index, 'source_path' => "manuals/{$index}.pdf", 'status' => 'active',
+                'document_hash' => hash('sha256', $content), 'version_hash' => hash('sha256', $content.'v1')]);
+            $chunk = $document->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'crm', 'chunk_order' => 0,
+                'chunk_text' => $content, 'chunk_hash' => hash('sha256', $content)]);
+            $sources[] = ['chunk_id' => $chunk->id, 'chunk_text' => $content, 'document' => $document->toArray()];
+        }
+        $search = Mockery::mock(ChatRetrievalService::class)->makePartial();
+        $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'reso ospite')
+            ->andReturn(new SearchResult(collect([$sources[0], $sources[1]]), collect(), collect()));
+        $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'istruzioni reso')
+            ->andReturn(new SearchResult(collect([$sources[0], $sources[2]]), collect(), collect()));
+        $this->app->instance(ChatRetrievalService::class, $search);
+        $rejected = [];
+        Http::preventStrayRequests();
+        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer) {
+            $answers = [];
+            foreach ($request['questions'] as $key => $criterion) {
+                if ($criterion['type'] === 'noul') {
+                    $probability = $key === 'supported' && $unsupportedAnswer ? .01 : .99;
+                    if (str_starts_with($key, 'fact_')) {
+                        $index = (int) substr($key, 5);
+                        $claim = data_get($request->data(), 'state.candidates.'.$index);
+                        if (str_contains($claim['text'], 'integrale') || $claim['text'] === $payment) {
+                            $probability = .01;
+                            $rejected[] = $claim['text'];
+                        }
+                    }
+                    $answers[$key] = ['type' => 'noul', 'noul' => $probability];
+                } else {
+                    $choice = array_key_first($criterion['criteria']);
+                    $answers[$key] = ['type' => 'choice', 'choice' => $choice, 'confidence' => 1,
+                        'probabilities' => array_replace(array_fill_keys(array_keys($criterion['criteria']), 0), [$choice => 1])];
+                }
+            }
+            return Http::response(['id' => 'verified-research', 'model' => 'jev-test', 'answers' => $answers]);
+        });
+        $finalPrompt = null;
+        $interimBeforeFinal = 0;
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+            if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
+                $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
+                $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
+                    'id' => $entry[0], 'tool' => 'search_knowledge_base', 'arguments' => ['query' => $entry[1]],
+                    'depends_on' => [], 'purpose' => 'Recupera la procedura richiesta',
+                ], [['guest', 'reso ospite'], ['label', 'istruzioni reso']]) : [];
+                return new AiResponse('', 'fake', 'fake-agent', toolCalls: [['name' => 'submit_agent_plan', 'arguments' => [
+                    'decision' => $actions === [] ? 'answer' : 'tools', 'actions' => $actions,
+                ]]]);
+            }
+            if (($options['response_format']['type'] ?? null) === 'json_object') {
+                $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
+                $this->assertSame($question, $input['question']);
+                $findings = [];
+                foreach ($input['sources'] as $source) {
+                    foreach ([$facts[0], $facts[1], $payment] as $fact) {
+                        if (str_contains($source['content'], $fact)) {
+                            $findings[] = ['source' => $source['id'], 'text' => $fact, 'quote' => $fact];
+                            if ($fact === $facts[0]) {
+                                $findings[] = ['source' => $source['id'], 'text' => 'Il rimborso è integrale.', 'quote' => $fact];
+                                $findings[] = ['source' => $source['id'], 'text' => 'Reso entro due mesi.', 'quote' => 'Reso entro due mesi.'];
+                            }
+                        }
+                    }
+                }
+                return new AiResponse(json_encode(['findings' => $findings], JSON_THROW_ON_ERROR), 'fake', 'fake-agent', finishReason: 'stop');
+            }
+            $finalPrompt = $messages;
+            $interimBeforeFinal = $conversation->messages()->where('metadata->session_interim', true)->count();
+            return new AiResponse(implode("\n\n", $facts).($unsupportedAnswer ? "\n\nIl rimborso è integrale." : ''), 'fake', 'fake-agent', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])
+            ->assertAccepted()->assertJsonPath('concurrent_session', true);
+        $run = AgentRun::query()->where('run_id', $response->json('run_id'))->firstOrFail();
+        $this->assertTrue(data_get($run->input_json, 'verified_research'));
+        $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
+            'action' => 'research', 'requires_research' => true, 'follow_up_target' => 'sources']]]);
+        for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) {
+            app(AgentRunHandler::class)->handle($run->fresh());
+        }
+        $run->refresh();
+        $this->assertSame($unsupportedAnswer ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
+        $this->assertGreaterThan(0, $interimBeforeFinal);
+        $this->assertEqualsCanonicalizing([$payment, 'Il rimborso è integrale.'], array_values(array_unique($rejected)));
+        $this->assertNotNull($finalPrompt);
+        $this->assertSame('Ho fatto un acquisto come ospite.', $finalPrompt[0]['content']);
+        $this->assertSame($question, $finalPrompt[1]['content']);
+        $this->assertSame(['user', 'user', 'assistant', 'assistant', 'user'], array_column($finalPrompt, 'role'));
+        $this->assertStringNotContainsString('PayPal', json_encode($finalPrompt));
+        $this->assertStringNotContainsString('rimborso', json_encode($finalPrompt));
+        $previews = $conversation->messages()->where('metadata->session_interim', true)->orderBy('id')->get();
+        $this->assertSame($facts, $previews->flatMap(fn ($message) => array_column($message->metadata['grounding']['claims'], 'text'))->all());
+        $this->assertSame(implode("\n\n", $facts), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
+        $this->assertCount(2, data_get($run->result_json, 'response.citations'));
+        $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
+        $this->assertSame($previews->count(), $run->events()->where('type', 'research.result')->count());
+    }
+
     public function test_an_explicit_depth_is_persisted_on_the_run(): void
     {
         Queue::fake();

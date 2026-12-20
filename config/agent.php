@@ -34,6 +34,7 @@ return [
         'enabled' => (bool) env('AGENT_PROGRESSIVE_ORDERS', false),
         'contract' => json_decode((string) env('AGENT_PROGRESSIVE_ORDERS_CONTRACT', ''), true),
     ],
+    'verified_research' => ['enabled' => (bool) env('AGENT_VERIFIED_RESEARCH_ENABLED', true)],
     'session_evidence' => [
         'previous_turns' => 12,
         'previous_bytes' => max(0, (int) env('AGENT_SESSION_EVIDENCE_BYTES', 262144)),

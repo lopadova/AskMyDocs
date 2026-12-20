@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useUiTranslation } from '../../lib/ui-locale';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icons';
 import { Markdown } from '../../lib/markdown';
@@ -114,6 +115,7 @@ export function MessageBubble({
     onMcpAppMessage,
     onAgentArtifactSelection,
 }: MessageBubbleProps): ReactNode {
+    const { t } = useUiTranslation();
     const isUser = message.role === 'user';
     const thinking = getReasoningSteps(message);
     const messageId = getMessageId(message);
@@ -190,6 +192,37 @@ export function MessageBubble({
     const meta = isUiMessage(message) ? {} : (message.metadata ?? {});
     const citations = getCitations(message);
     const toolSources = typeof messageId === 'number' ? getToolSources(message) : [];
+    if (meta.session_interim) {
+        const verified = meta.grounding?.route === 'verified_research';
+        const displaySources = citations.length > 0 || toolSources.length > 0;
+        return (
+            <div data-testid={`chat-message-${messageId}`} data-role="assistant" data-interim="true" className="chat-research-update">
+                <div className="chat-research-update-label">{t(verified ? 'Research update · verified' : 'Research update')}</div>
+                {verified ? (
+                    <div data-testid={`chat-message-${messageId}-body`} className="chat-research-update-body">
+                        <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
+                    </div>
+                ) : (
+                    <details className="chat-research-update-details">
+                        <summary>{t('Retrieved information')}</summary>
+                        <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
+                    </details>
+                )}
+                {displaySources && (
+                    <details className="chat-research-update-details">
+                        <summary>{t('Sources')} · {citations.length + toolSources.length}</summary>
+                        <CitationsPopover citations={citations} onOpenSource={onOpenSource}
+                            toolSources={toolSources} onOpenToolSource={setOpenToolSource} />
+                    </details>
+                )}
+                {openToolSource && typeof messageId === 'number' && (
+                    <ToolSourceModal source={openToolSource} conversationId={conversationId} messageId={messageId}
+                        onClose={() => setOpenToolSource(null)} />
+                )}
+            </div>
+        );
+    }
+
 
     // T3.5 — confidence + refusal_reason live at BOTH the top level
     // and in metadata for AppMessage; getRefusalReason / getConfidence

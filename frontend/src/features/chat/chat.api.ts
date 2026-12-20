@@ -204,6 +204,7 @@ export interface CitationDocument {
 
 export interface MessageMetadata {
     session_interim?: boolean;
+    grounding?: { status?: string; route?: string; reason?: string };
     reply_to_user_message_id?: number;
     provider?: string;
     model?: string;

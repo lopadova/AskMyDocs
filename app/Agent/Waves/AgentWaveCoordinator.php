@@ -376,8 +376,9 @@ final class AgentWaveCoordinator
                     $pending[] = [$observation->body['_api_tool_pending'], $item];
                     return;
                 }
+                $review = null;
                 DB::transaction(function () use ($run, $item, $id, $observation, $started, $waveId, $budget,
-                    &$evidence, &$completed, &$results, &$interactions, &$confirmation, $orders): void {
+                    &$evidence, &$completed, &$results, &$interactions, &$confirmation, $orders, &$review): void {
                     // Serialize result adoption with cancellation/queue failure. A child
                     // returning after terminal cleanup cannot resurrect its execution.
                     $locked = AgentRun::query()->forTenant($run->tenant_id)->whereKey($run->id)->lockForUpdate()->firstOrFail();
@@ -427,10 +428,18 @@ final class AgentWaveCoordinator
                     }
                     $this->saveBarriers($run, $interactions, $confirmation);
                     $this->checkpoint($run, $evidence, $completed, $results, publishEvidence: $observation->successful());
-                    app(AgentResearchResults::class)->publish($run, $execution, $evidence,
-                        ['tool_display_name' => $tool->displayName, ...array_intersect_key($body, ['documents' => true])]);
+                    $observationData = ['tool_display_name' => $tool->displayName, ...array_intersect_key($body, ['documents' => true])];
+                    $verified = app(\App\Agent\AgentVerifiedResearch::class);
+                    if ($verified->enabled($run) && ($tool->kind === 'knowledge' || $tool->name === 'read_knowledge_context')) {
+                        $review = [$execution, $observationData];
+                    } else {
+                        app(AgentResearchResults::class)->publish($run, $execution, $evidence, $observationData);
+                    }
                     $orders?->publishObservation($run, $execution->id, $completed);
                 });
+                if ($review !== null) {
+                    app(\App\Agent\AgentVerifiedResearch::class)->observe($run, $review[0], $evidence->jsonSerialize(), $review[1]);
+                }
             };
             $observations = $this->diagnostics->measure($run, 'wave.execute', function () use ($tasks, $run, $waveTimeout, $sessionEvidence, $orders, $adopt): array {
                 $observations = [];

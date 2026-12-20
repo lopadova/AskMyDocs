@@ -41,7 +41,8 @@ final readonly class AgentSessionResearch
                 return;
             }
             $alreadyShown = (bool) data_get($state, 'session_research.interim_sent');
-            $showPartial = ! $alreadyShown && $answer?->hasUsefulInterimAnswer();
+            $showPartial = ! $alreadyShown && $answer?->hasUsefulInterimAnswer()
+                && ($answer->grounding['route'] ?? null) !== AgentVerifiedResearch::STATE;
             $state['retrieval_completed'] = true;
             $state['evidence'] = $outcome->evidence->jsonSerialize();
             $state['session_research'] = ['state' => $firstRequest ? 'reassess' : 'active', 'interim_sent' => $alreadyShown || $showPartial];

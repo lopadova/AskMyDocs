@@ -12,6 +12,31 @@ function renderWithClient(ui: ReactElement) {
 }
 
 describe('MessageBubble', () => {
+    it('shows verified interim facts as a compact update with optional sources and no answer actions', () => {
+        const message: Message = { id: 126, role: 'assistant', content: 'Il reso si richiede dal sito.',
+            metadata: { session_interim: true, grounding: { status: 'grounded', route: 'verified_research' },
+                provider: 'agent', model: 'test', search_stats: { kb_searches: 3, tool_calls: 0 } },
+            rating: null, created_at: '2026-09-30T09:00:00+00:00' };
+        const { container } = renderWithClient(<MessageBubble conversationId={8} message={message} onRegenerate={vi.fn()} />);
+        expect(screen.getByTestId('chat-message-126')).toHaveAttribute('data-interim', 'true');
+        expect(screen.getByTestId('chat-message-126-body')).toHaveTextContent(message.content);
+        expect(container.querySelector('.chat-research-update')).toBeInTheDocument();
+        expect(container.querySelector('.chat-message-footer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('chat-message-126-provider-model')).not.toBeInTheDocument();
+    });
+
+    it('keeps older raw retrieval messages folded until the user expands them', () => {
+        const message: Message = { id: 127, role: 'assistant', content: 'Raw email header and unrelated text.',
+            metadata: { session_interim: true, grounding: { status: 'host_verified', reason: 'research_observation' } },
+            rating: null, created_at: '2026-09-30T09:00:00+00:00' };
+        const { container } = renderWithClient(<MessageBubble conversationId={8} message={message} />);
+        const disclosure = container.querySelector('details');
+        expect(disclosure).toBeInTheDocument();
+        expect(disclosure).not.toHaveAttribute('open');
+        expect(disclosure).toHaveTextContent(message.content);
+        expect(container.querySelector('.chat-message-footer')).not.toBeInTheDocument();
+    });
+
     it('uses the same answer typography for persisted and streaming replies', () => {
         const content = '## Spedizione\n\nIl codice è `RL-TRACK-9355`.\n\n## Cliente\n\nVeronica Longo.';
         const message: Message = { id: 125, role: 'assistant', content, metadata: null, rating: null, created_at: '2026-09-30T09:00:00+00:00' };

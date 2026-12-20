@@ -53,6 +53,11 @@ final readonly class AgentSessionAgent
             return app(AgentProgressiveOrders::class)->answer($run, $sources);
         }
 
+        $verified = app(AgentVerifiedResearch::class);
+        if ($verified->canCompose($run, $sources)) {
+            return new AgentSessionAnswer($verified->compose($run, $context, $sources), $sources);
+        }
+
         $fallback = AgentTwoCallSearch::fallbackSeconds($run);
         $required = (float) config('agent.finalization.provider_reserve_seconds', 10) + 2;
         if ($fallback !== null && $fallback < $required) {

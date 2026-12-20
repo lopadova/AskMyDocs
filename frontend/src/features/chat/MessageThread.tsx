@@ -296,7 +296,10 @@ export function MessageThread({
                         const numericId = typeof mid === 'number' ? mid : null;
                         const metadata = m.metadata as MessageMetadata | null | undefined;
                         const replyTo = metadata?.reply_to_user_message_id;
-                        const originalQuestion = replyTo && replyTo !== getMessageId(messages[i - 1] ?? m)
+                        const preceding = messages[i - 1];
+                        const currentRun = getAgentRunId(m);
+                        const sameTurn = currentRun !== null && preceding && getAgentRunId(preceding) === currentRun;
+                        const originalQuestion = replyTo && replyTo !== getMessageId(preceding ?? m) && !sameTurn
                             ? messages.find((message) => getMessageId(message) === replyTo) : undefined;
                         // Regenerate: only the LAST assistant turn,
                         // and only when NOT mid-stream (re-clicking
@@ -371,12 +374,8 @@ export function MessageThread({
                         return (
                             <Fragment key={getMessageId(m)}>
                                 {renderBeforeAnswer && renderRibbon()}
-                                {(metadata?.session_interim || originalQuestion) && m.role === 'assistant' && (
-                                    <p className="chat-reply-context">
-                                        {metadata?.session_interim && (t('Verified so far'))}
-                                        {metadata?.session_interim && originalQuestion && ' · '}
-                                        {originalQuestion && getTextContent(originalQuestion)}
-                                    </p>
+                                {originalQuestion && m.role === 'assistant' && (
+                                    <p className="chat-reply-context">{getTextContent(originalQuestion)}</p>
                                 )}
                                 {m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
                                     ? withHistory(renderMessage) : renderMessage()}

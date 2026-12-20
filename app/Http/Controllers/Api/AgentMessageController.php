@@ -68,6 +68,7 @@ final class AgentMessageController extends Controller
             ...! $request->routeIs('api.chat.*') ? ['web_text_turn' => true] : [],
             'filters' => is_array($validated['filters'] ?? null) ? $validated['filters'] : [],
             'session_evidence' => (bool) config('agent.waves.enabled', true),
+            'verified_research' => config('agent.verified_research.enabled', true) && config('reasoning.selective_validation'),
             'concurrent_session' => config('agent.waves.enabled', true) && ! isset($validated['qa'])
                 && app(\App\Agent\AgentSessionWorkers::class)->available(),
             // Keep the limit stable across queued continuations and retries.

@@ -41,6 +41,10 @@ final readonly class AgentPostResearchResolution
             return null;
         }
 
+        if (app(AgentVerifiedResearch::class)->canCompose($run, new AgentLoopOutcome('answer', $evidence, $completed))) {
+            return null;
+        }
+
         $state = (array) $run->result_json;
         $understanding = (array) ($state['question_understanding'] ?? []);
         $intent = QuestionUnderstanding::fromArray($understanding);
