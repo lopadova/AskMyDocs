@@ -430,7 +430,7 @@ final class AgentWaveCoordinator
                     $this->checkpoint($run, $evidence, $completed, $results, publishEvidence: $observation->successful());
                     $observationData = ['tool_display_name' => $tool->displayName, ...array_intersect_key($body, ['documents' => true])];
                     $verified = app(\App\Agent\AgentVerifiedResearch::class);
-                    if ($verified->enabled($run) && ($tool->kind === 'knowledge' || $tool->name === 'read_knowledge_context')) {
+                    if ($verified->enabled($run) && ($tool->kind === 'knowledge' || $tool->name === 'read_knowledge_context' || ($tool->kind === 'api' && $tool->readOnly))) {
                         $review = [$execution, $observationData];
                     } else {
                         app(AgentResearchResults::class)->publish($run, $execution, $evidence, $observationData);

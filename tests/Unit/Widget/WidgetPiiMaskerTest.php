@@ -147,6 +147,9 @@ final class WidgetPiiMaskerTest extends TestCase
         $line = 'Articolo Barcode Quantità: sneakers 8057807017689 1; sneakers 8057807017696 1';
         $this->assertSame($line, $this->masker->maskString($line));
         $this->assertSame('[CARD]', $this->masker->maskString('8057807017696'));
+        $this->assertSame(['barcode' => '8057807017696', 'EAN13' => '8057807017696', 'card' => '[CARD]'],
+            $this->masker->maskArray(['barcode' => '8057807017696', 'EAN13' => '8057807017696', 'card' => '8057807017696']));
+        $this->assertSame(['barcode' => '[CARD]'], $this->masker->maskArray(['barcode' => '8057807017697']));
         $this->assertSame('Barcode errato [CARD]', $this->masker->maskString('Barcode errato 8057807017697'));
         $this->assertSame('Carta [CARD] Barcode [CARD]',
             $this->masker->maskString('Carta 4111 1111 1111 1111 Barcode 8057807017696'));

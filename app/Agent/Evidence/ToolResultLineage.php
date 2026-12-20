@@ -16,7 +16,11 @@ final class ToolResultLineage
             if ($depth > 12 || count($bindings) >= 32) return;
             foreach ($arguments as $key => $value) {
                 $argumentPath = $prefix === '' ? (string) $key : $prefix.'.'.$key;
-                if (! is_array($value)) continue;
+                if (! is_array($value)) {
+                    $binding = $this->barcodeBinding($argumentPath, $value, $resolved, $completed, $evidence);
+                    if ($binding !== null) $bindings[] = $binding;
+                    continue;
+                }
                 if (count($value) !== 2 || ! is_string($value['$from'] ?? null) || ! $this->exactPath($value['path'] ?? null)) {
                     $walk($value, $argumentPath, $depth + 1);
                     continue;
@@ -47,7 +51,6 @@ final class ToolResultLineage
         $records = array_values(array_filter(EvidenceProjector::records($source), fn ($r) => $r['path'] === $recordPath));
         if (count($records) !== 1) return [];
         $identities = EvidenceProjector::identities($records[0]['record'], $source['presentation']['identity_fields'] ?? []);
-        if ($identities === []) return [];
         $contexts = [];
         foreach (array_slice($bindings, 0, 32) as $binding) {
             if (count($contexts) >= 64) break;
@@ -60,9 +63,14 @@ final class ToolResultLineage
                 || ($binding['parent_evidence_hash'] ?? null) !== $parent['evidence_hash']) continue;
             $entry = $this->parentRecord($parent, $binding['source_path']);
             $identifier = $this->identifier(data_get($parent['result'], $binding['source_path']));
+            $barcode = $identifier !== null && EvidenceProjector::isProductBarcodeField($binding['argument_path'])
+                && EvidenceProjector::isProductBarcodeField($binding['source_path']) && EvidenceProjector::isProductBarcode($identifier);
+            $argument = data_get($source['arguments'] ?? [], $binding['argument_path']);
+            // Legacy evidence can contain a redacted barcode. The binding is
+            // captured before masking, and must still match the exact returned ID.
+            $matchesArgument = $identifier === $this->identifier($argument) || ($barcode && $argument === '[CARD]');
             if ($entry === null || $identifier === null || ! in_array($identifier, $identities, true)
-                || $identifier !== $this->identifier(data_get($source['arguments'] ?? [], $binding['argument_path']))
-                || ! hash_equals(hash('sha256', $identifier), (string) ($binding['value_hash'] ?? ''))) continue;
+                || ! $matchesArgument || ! hash_equals(hash('sha256', $identifier), (string) ($binding['value_hash'] ?? ''))) continue;
             $relative = $entry['path'] === '$' ? $binding['source_path'] : substr($binding['source_path'], strlen($entry['path']) + 1);
             $values = $this->pathValues($entry['record'], $relative);
             $contexts[] = ['execution_id' => $parent['execution_id'], 'evidence_hash' => $parent['evidence_hash'],
@@ -93,6 +101,37 @@ final class ToolResultLineage
         }
 
         return $anchored;
+    }
+
+    /** Recover a literal barcode only if a unique typed field of a completed record supplied it. */
+    private function barcodeBinding(string $argumentPath, mixed $value, array $resolved, array $completed, array $evidence): ?array
+    {
+        $identifier = $this->identifier($value);
+        if (! EvidenceProjector::isProductBarcodeField($argumentPath) || $identifier === null || ! EvidenceProjector::isProductBarcode($identifier)
+            || $identifier !== $this->identifier(data_get($resolved, $argumentPath))) return null;
+        $matches = [];
+        foreach ($completed as $action) {
+            if (($action['status'] ?? null) !== 'completed' || ! is_int($action['execution_id'] ?? null)) continue;
+            $parent = $this->observation($evidence, $action['execution_id']);
+            if ($parent === null || ! $this->intact($parent)) continue;
+            foreach (EvidenceProjector::records($parent) as $entry) {
+                $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$matches, $parent, $identifier, $argumentPath): void {
+                    if ($depth > 12 || count($matches) > 1) return;
+                    foreach ($record as $field => $fieldValue) {
+                        $path = $prefix === '' ? (string) $field : $prefix.'.'.$field;
+                        if (is_array($fieldValue)) {
+                            $walk($fieldValue, $path, $depth + 1);
+                        } elseif (EvidenceProjector::isProductBarcodeField((string) $field) && $this->identifier($fieldValue) === $identifier && $this->exactPath($path)) {
+                            $matches[] = ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
+                                'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
+                        }
+                    }
+                };
+                $walk($entry['record'], $entry['path'] === '$' ? '' : $entry['path']);
+                if (count($matches) > 1) return null;
+            }
+        }
+        return count($matches) === 1 ? $matches[0] : null;
     }
 
     private function observation(array $evidence, int $execution): ?array

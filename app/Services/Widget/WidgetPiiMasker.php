@@ -244,7 +244,10 @@ final class WidgetPiiMasker
 
         foreach ($data as $key => $value) {
             if (is_string($value)) {
-                $result[$key] = $this->maskString($value);
+                $barcodeField = in_array(strtolower(str_replace(['_', '-'], '', (string) $key)),
+                    ['barcode', 'ean', 'ean13', 'gtin', 'gtin13', 'idartcod'], true);
+                $result[$key] = $barcodeField && preg_match('/^\d{13}$/D', $value)
+                    ? substr($this->maskString('Barcode '.$value), strlen('Barcode ')) : $this->maskString($value);
             } elseif (is_array($value)) {
                 $result[$key] = $this->maskRecursive($value);
             } else {

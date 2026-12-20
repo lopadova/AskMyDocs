@@ -594,6 +594,126 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($previews->count(), $run->events()->where('type', 'research.result')->count());
     }
 
+    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(): void
+    {
+        Queue::fake();
+        config(['agent.concurrent_session' => false, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
+            'reasoning.enabled' => true, 'reasoning.selective_validation' => true, 'kb.investigation.enabled' => false,
+            'ai.providers.openrouter.key' => 'test', 'connector-api.ssrf.resolve_dns' => false]);
+        app(TenantContext::class)->set('acme');
+        $user = $this->user('verified-api@example.com');
+        ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
+        $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
+        $question = 'Cerca i dettagli del cliente per U999999, indirizzo di spedizione e giacenza degli articoli.';
+        $barcode = 8057807017696;
+        $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', 'L’articolo SKU1 è stato ordinato in quantità 1.'];
+        $stockFact = 'Per SKU1 la giacenza nel magazzino 1 è 0.';
+        $connector = \Padosoft\AskMyDocsConnectorApi\Models\ApiConnector::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'name' => 'Gescat QA', 'is_active' => true]);
+        foreach ([['gescat_cerca_ordini', 'orders', 'order', 'ord_codiceweb', ['ord_codiceweb']],
+            ['get_giacenze_by_barcode', 'stock', 'articolo', 'barcode', []]] as [$name, $endpoint, $path, $parameter, $identities]) {
+            $route = \Padosoft\AskMyDocsConnectorApi\Models\ApiRoute::create(['tenant_id' => 'acme', 'api_connector_id' => $connector->id, 'project_key' => 'crm',
+                'name' => $name, 'slug' => $name, 'http_method' => 'GET', 'url' => 'https://gescat.example.test/'.$endpoint, 'mode' => 'tool',
+                'status' => 'active', 'endpoint_type' => 'list', 'items_path' => $path, 'identity_fields' => $identities,
+                'tool_definition' => ['name' => $name, 'description' => 'Retrieve '.$endpoint, 'input_schema' => ['type' => 'object',
+                    'properties' => [$parameter => ['type' => 'string']], 'required' => [$parameter]]]]);
+            \Padosoft\AskMyDocsConnectorApi\Models\ApiRouteParameter::create(['tenant_id' => 'acme', 'api_route_id' => $route->id,
+                'name' => $parameter, 'location' => 'query', 'source' => 'llm', 'type' => 'string', 'required' => true]);
+        }
+        $order = ['ord_codiceweb' => 'U999999', 'cliente' => 'Cliente Demo', 'indirizzo' => 'Via Prova 1',
+            'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'EAN13' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
+        $stock = ['IDArtCod' => $barcode, 'giacenza' => 0, 'IDMagazzino' => 1];
+        $unrelated = 'Pagamenti rifiutati e procedure di reso.';
+        $document = KnowledgeDocument::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'source_type' => 'markdown',
+            'title' => 'Manuale QA', 'source_path' => 'qa.md', 'status' => 'active', 'document_hash' => hash('sha256', $unrelated),
+            'version_hash' => hash('sha256', $unrelated.'v1')]);
+        $chunk = $document->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'crm', 'chunk_order' => 0,
+            'chunk_text' => $unrelated, 'chunk_hash' => hash('sha256', $unrelated)]);
+        $retrieval = Mockery::mock(ChatRetrievalService::class)->makePartial();
+        $retrieval->shouldReceive('retrieve')->once()->andReturn(new SearchResult(collect([['chunk_id' => $chunk->id,
+            'chunk_text' => $unrelated, 'document' => $document->toArray()]]), collect(), collect()));
+        $this->app->instance(ChatRetrievalService::class, $retrieval);
+        Http::preventStrayRequests();
+        Http::fake(function ($request) use ($order, $stock, $barcode) {
+            if (str_starts_with($request->url(), 'https://gescat.example.test/orders')) {
+                $this->assertSame('https://gescat.example.test/orders?ord_codiceweb=U999999', $request->url());
+                return Http::response(['order' => [$order]]);
+            }
+            if (str_starts_with($request->url(), 'https://gescat.example.test/stock')) {
+                $this->assertSame('https://gescat.example.test/stock?barcode='.$barcode, $request->url());
+                return Http::response(['articolo' => [$stock]]);
+            }
+            $answers = [];
+            foreach ($request['questions'] as $key => $criterion) {
+                if ($criterion['type'] === 'noul') {
+                    $candidate = data_get($request->data(), 'state.candidates.'.substr($key, 5).'.text', '');
+                    $answers[$key] = ['type' => 'noul', 'noul' => str_contains($candidate, 'giacenza è 1') ? .01 : .99];
+                } else {
+                    $choice = array_key_first($criterion['criteria']);
+                    $answers[$key] = ['type' => 'choice', 'choice' => $choice, 'confidence' => 1,
+                        'probabilities' => array_replace(array_fill_keys(array_keys($criterion['criteria']), 0), [$choice => 1])];
+                }
+            }
+            return Http::response(['id' => 'verified-api', 'model' => 'jev-test', 'answers' => $answers]);
+        });
+        $finalPrompt = null;
+        $interimBeforeFinal = 0;
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($barcode, $orderFacts, $stockFact, $conversation, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+            if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
+                $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
+                $actions = match (count($input['completed_actions'])) {
+                    0 => [['id' => 'order', 'tool' => 'gescat_cerca_ordini', 'arguments' => ['ord_codiceweb' => 'U999999'], 'depends_on' => [], 'purpose' => 'Retrieve order']],
+                    1 => [['id' => 'stock', 'tool' => 'get_giacenze_by_barcode', 'arguments' => ['barcode' => (string) $barcode], 'depends_on' => ['order'], 'purpose' => 'Retrieve inventory'],
+                        ['id' => 'kb', 'tool' => 'search_knowledge_base', 'arguments' => ['query' => 'U999999'], 'depends_on' => [], 'purpose' => 'Find possible guidance']],
+                    default => [],
+                };
+                return new AiResponse('', 'fake', 'fake-agent', toolCalls: [['name' => 'submit_agent_plan', 'arguments' => [
+                    'decision' => $actions === [] ? 'answer' : 'tools', 'actions' => $actions]]]);
+            }
+            if (($options['response_format']['type'] ?? null) === 'json_object') {
+                $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
+                $findings = [];
+                foreach ($input['sources'] as $source) {
+                    if (isset($source['record']['ord_codiceweb'])) {
+                        $findings[] = ['source' => $source['id'], 'text' => $orderFacts[0], 'fields' => ['ord_codiceweb', 'cliente', 'indirizzo']];
+                        $findings[] = ['source' => $source['id'], 'text' => $orderFacts[1], 'fields' => ['articoli.0.articolo.0.art_pcode', 'articoli.0.articolo.0.art_qta']];
+                    } else {
+                        $this->assertContains('U999999', $source['linked_identifiers']);
+                        $this->assertContains('SKU1', $source['linked_identifiers']);
+                        $findings[] = ['source' => $source['id'], 'text' => $stockFact, 'fields' => ['IDArtCod', 'giacenza', 'IDMagazzino']];
+                        $findings[] = ['source' => $source['id'], 'text' => 'La giacenza è 1.', 'fields' => ['giacenza']];
+                    }
+                }
+                return new AiResponse(json_encode(['findings' => $findings], JSON_THROW_ON_ERROR), 'fake', 'fake-agent', finishReason: 'stop');
+            }
+            $finalPrompt = $messages;
+            $interimBeforeFinal = $conversation->messages()->where('metadata->session_interim', true)->count();
+            return new AiResponse(implode("\n\n", [...$orderFacts, $stockFact]), 'fake', 'fake-agent', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])->assertAccepted();
+        $run = AgentRun::query()->where('run_id', $response->json('run_id'))->firstOrFail();
+        $this->assertTrue(data_get($run->input_json, 'verified_research'));
+        $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
+            'action' => 'research', 'requires_research' => true, 'focus' => ['identifiers' => ['U999999']],
+            'deliverable' => ['kind' => 'summary', 'quantity' => null, 'freshness' => 'current']]]]);
+        for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) app(AgentRunHandler::class)->handle($run->fresh());
+        $run->refresh();
+        $this->assertSame('completed', $run->status, json_encode($run->result_json['response'] ?? null));
+        $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
+        $this->assertSame(2, $interimBeforeFinal);
+        $this->assertStringContainsString($stockFact, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
+        $this->assertStringNotContainsString('Do not repeat', json_encode($finalPrompt));
+        $this->assertStringNotContainsString($unrelated, json_encode($finalPrompt));
+        $this->assertSame([], data_get($run->result_json, 'response.citations'));
+        $this->assertCount(2, data_get($run->result_json, 'response.tool_sources'));
+        $claims = data_get($run->result_json, 'response.grounding.claims');
+        $this->assertSame([...$orderFacts, $stockFact], array_column($claims, 'text'));
+        $this->assertSame(0, $claims[2]['record_fields']['giacenza']);
+        $this->assertCount(1, $claims[2]['lineage']);
+        $this->assertCount(1, $run->toolExecutions()->where('tool_name', 'get_giacenze_by_barcode')->sole()->result_meta_json['argument_bindings']);
+    }
+
     public function test_an_explicit_depth_is_persisted_on_the_run(): void
     {
         Queue::fake();

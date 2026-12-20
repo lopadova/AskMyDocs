@@ -236,10 +236,30 @@ final class EvidenceProjector
             static fn ($key) => is_string($key) && preg_match('/^[a-zA-Z0-9_-]+$/', $key)))
             : ['id', 'code', 'trackingCode', 'sku', 'orderNumber', 'customerCode', 'productCode'];
         $selection = [];
+        if ($declaredFields === []) {
+            foreach ($record as $key => $value) {
+                if (self::isProductBarcodeField((string) $key) && self::isProductBarcode($value)) $selection[$key] = $value;
+            }
+        }
         foreach ($fields as $key) {
             if (isset($record[$key]) && is_scalar($record[$key]) && (bool) (string) $record[$key]) $selection[$key] = $record[$key];
         }
         return $selection;
+    }
+
+    public static function isProductBarcodeField(string $path): bool
+    {
+        $field = strtolower(str_replace(['_', '-'], '', basename(str_replace('.', '/', $path))));
+        return in_array($field, ['barcode', 'ean', 'ean13', 'gtin', 'gtin13', 'idartcod'], true);
+    }
+
+    public static function isProductBarcode(mixed $value): bool
+    {
+        if ((! is_int($value) && ! is_string($value)) || ! preg_match('/^\d{13}$/D', (string) $value)) return false;
+        $barcode = (string) $value;
+        $sum = 0;
+        for ($i = 0; $i < 12; $i++) $sum += (int) $barcode[$i] * ($i % 2 === 0 ? 1 : 3);
+        return (10 - $sum % 10) % 10 === (int) $barcode[12];
     }
 
     public function bind(array $evidence, array $claim, array $ids, string $tenant, string $project): array

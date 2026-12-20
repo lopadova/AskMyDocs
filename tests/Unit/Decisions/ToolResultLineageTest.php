@@ -126,6 +126,32 @@ final class ToolResultLineageTest extends TestCase
         $this->assertSame([], $service->capture(['lookup' => ['$from' => 'parent', 'path' => 'query']], ['lookup' => 7654321098765], $completed, $e));
     }
 
+    public function test_typed_literal_barcode_binds_the_exact_inventory_row_including_zero(): void
+    {
+        $barcode = 8057807017696;
+        $parent = $this->observation(11, ['rows' => [['reference' => 'ORDER-Q91', 'articoli' => [['articolo' => [['EAN13' => $barcode, 'sku' => 'SKU1']]]]]]]);
+        $child = $this->observation(12, ['rows' => [['IDArtCod' => $barcode, 'giacenza' => 0, 'IDMagazzino' => 1]]], []);
+        $child['arguments'] = ['barcode' => (string) $barcode];
+        $completed = [['id' => 'order', 'execution_id' => 11, 'status' => 'completed']];
+        $service = new ToolResultLineage;
+        $child['argument_bindings'] = $service->capture($child['arguments'], $child['arguments'], $completed, ['api_tools' => [$parent]]);
+        $this->assertCount(1, $child['argument_bindings']);
+        $claim = ['tool_execution_id' => 12, 'evidence_hash' => $child['evidence_hash'], 'record_path' => 'rows.0'];
+        $projector = new EvidenceProjector;
+        $this->assertSame(0, $projector->bind(['api_tools' => [$child]], $claim, [(string) $barcode], 'tenant-a', 'project-a')['record']['giacenza']);
+        foreach ([(string) $barcode, '[CARD]'] as $argument) {
+            $child['arguments']['barcode'] = $argument;
+            $bound = $projector->bind(['api_tools' => [$parent, $child]], $claim, ['ORDER-Q91'], 'tenant-a', 'project-a');
+            $this->assertSame(0, $bound['record']['giacenza']);
+            $this->assertSame('rows.0.articoli.0.articolo.0.EAN13', $bound['dependency_context'][0]['source_path']);
+        }
+        $child['arguments']['barcode'] = (string) ($barcode + 1);
+        $this->assertSame('entity_mismatch', $projector->bind(['api_tools' => [$parent, $child]], $claim, ['ORDER-Q91'], 'tenant-a', 'project-a')['reason']);
+        $parent['result']['rows'][0]['articoli'][] = ['articolo' => [['EAN13' => $barcode]]];
+        $parent['evidence_hash'] = hash('sha256', json_encode($parent['result'], JSON_UNESCAPED_UNICODE));
+        $this->assertSame([], $service->capture(['barcode' => $barcode], ['barcode' => $barcode], $completed, ['api_tools' => [$parent]]));
+    }
+
     public function test_leading_zero_identifiers_are_not_conflated_with_numbers(): void
     {
         $e = $this->fixture('0007654321098765');
