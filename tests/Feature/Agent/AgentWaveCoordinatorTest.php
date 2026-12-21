@@ -399,6 +399,34 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertSame(['kb', 'followup'], array_column($outcome->completedActions, 'id'));
     }
 
+    public function test_verified_exact_case_discovery_skips_exhausted_queries_but_preserves_new_sources(): void
+    {
+        $run = $this->makeRun();
+        $question = 'Incrocia l’email Rapporto resi per RU123456 e U999999 con il gestionale.';
+        $run->update([
+            'input_json' => ['question' => $question, 'session_evidence' => true, 'verified_research' => true],
+            'result_json' => ['question_understanding' => ['available' => true, 'intent' => $question,
+                'deliverable' => ['kind' => 'comparison', 'freshness' => 'current'], 'subquestions' => [
+                    ['identifiers' => ['RU123456', 'U999999'], 'deliverable' => ['kind' => 'summary', 'freshness' => 'source_context']],
+                    ['identifiers' => ['U999999'], 'deliverable' => ['kind' => 'answer', 'freshness' => 'current']],
+                ]]],
+        ]);
+        $completed = [];
+        foreach ([['search_knowledge_base', 'RU123456 U999999'], ['search_knowledge_base', 'RU123456 nota credito'], ['list_knowledge_documents', 'rapporti']] as $i => [$tool, $query]) {
+            $execution = $run->toolExecutions()->create(['logical_index' => $i + 1, 'tool_name' => $tool,
+                'tool_kind' => $tool === 'search_knowledge_base' ? 'knowledge' : 'catalog', 'status' => 'completed',
+                'arguments_json' => ['query' => $query], 'physical_request_count' => 0, 'completed_at' => now()]);
+            $completed[] = ['execution_id' => $execution->id, 'tool' => $tool, 'status' => 'completed'];
+        }
+        $verified = app(\App\Agent\AgentVerifiedResearch::class);
+        $this->assertTrue($verified->discoveryExhausted($run, [], $completed, 'search_knowledge_base', ['query' => 'RU123456 importo']));
+        $this->assertTrue($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'rapporti', 'limit' => 50]));
+        $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'Rapporto resi']));
+        $this->assertFalse($verified->discoveryExhausted($run, ['document_coordinates' => [['title' => 'RU123456', 'document_id' => 7]]], $completed,
+            'search_knowledge_base', ['query' => 'RU123456 importo']));
+        $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'read_knowledge_context', ['document_id' => 7]));
+    }
+
     public function test_shared_physical_limit_waits_for_confirmation_after_allowed_sibling_is_merged(): void
     {
         config(['agent.limits.physical_hard' => 1]);

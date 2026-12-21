@@ -270,6 +270,10 @@ final class AgentWaveCoordinator
                     $this->skipped($run, $action, $tool, 'duplicate_call_avoided', $completed);
                     continue;
                 }
+                if (app(\App\Agent\AgentVerifiedResearch::class)->discoveryExhausted($run, $evidence->jsonSerialize(), $completed, $tool->name, $arguments)) {
+                    $this->skipped($run, $action, $tool, 'case_discovery_exhausted', $completed);
+                    continue;
+                }
                 $knownDocumentRead = $tool->name === 'read_knowledge_context' && isset($arguments['document_id'])
                     && in_array((int) $arguments['document_id'], array_column([...$evidence->documents(), ...$evidence->documentCoordinates()], 'document_id'), true);
                 if (! $knownDocumentRead && app(AgentAmbiguousSelectionGuard::class)->blocks($evidence->apiTools(), $arguments,
