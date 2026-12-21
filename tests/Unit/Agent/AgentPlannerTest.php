@@ -83,6 +83,28 @@ final class AgentPlannerTest extends TestCase
         $this->assertSame('RETURN-42', $plan->actions[0]->arguments['reference']);
     }
 
+    public function test_failed_interpretation_preserves_an_exact_filter_instead_of_broad_listing(): void
+    {
+        $tool = new \App\Agent\Tools\AgentToolDefinition(name: 'orders', displayName: 'Orders', description: 'Read orders', kind: 'api',
+            inputSchema: ['type' => 'object', 'properties' => ['reference' => ['type' => 'string', 'pattern' => '^U[0-9]+$'], 'limit' => ['type' => 'integer']]],
+            readOnly: true, idempotent: true, physicalMinimum: 1, physicalLikely: 1, physicalMaximum: 1,
+            metadata: ['identity_fields' => ['reference']]);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->twice()->andReturnUsing(function ($system, $messages) {
+            $feedback = json_decode($messages[0]['content'], true)['validation_error'];
+            if ($feedback !== null) $this->assertStringContainsString('exact record filter', $feedback);
+            return new AiResponse('', 'fake', 'planner', toolCalls: [['name' => 'submit_agent_plan', 'arguments' => [
+                'decision' => 'tools', 'actions' => [['id' => 'lookup', 'tool' => 'orders',
+                    'arguments' => $feedback === null ? ['limit' => 200] : ['reference' => 'U123456'], 'purpose' => 'Read the linked order']],
+            ]]]);
+        });
+        $planner = new AgentPlanner($ai, app(AgentPlanParser::class), app(AgentEvidenceSummarizer::class), app(AgentLiveSourceCoverage::class));
+        $question = 'Compare RU54321 with U123456.';
+        $plan = $planner->decide($question, $this->context(), ['orders' => $tool], app(AgentEvidenceFactory::class)->empty(),
+            turnContext: json_encode(['question_understanding' => ['available' => false, 'intent' => $question]]), sessionEvidence: true);
+        $this->assertSame(['reference' => 'U123456'], $plan->actions[0]->arguments);
+    }
+
     public function test_an_unreferenced_reused_action_key_does_not_abort_the_missing_live_read(): void
     {
         $tool = new \App\Agent\Tools\AgentToolDefinition(name: 'get_returns', displayName: 'Returns',

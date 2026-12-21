@@ -185,6 +185,13 @@ final class EvidenceProjector
         return $selected;
     }
 
+    /** Literal mixed letter/digit references used only for discovery when interpretation fails. */
+    public static function literalCodeCandidates(string $text): array
+    {
+        preg_match_all('/(?<![\pL\pN_-])(?=[\pL\pN_-]*\pL)(?=[\pL\pN_-]*\pN)[\pL\pN_-]{3,80}(?![\pL\pN_-])/u', $text, $matches);
+        return array_values(array_unique($matches[0] ?? []));
+    }
+
     public static function contains(string $text, string $identifier): bool
     {
         return $identifier !== '' && preg_match('/(?<![\pL\pN_-])'.preg_quote($identifier, '/').'(?![\pL\pN_-])/iu', $text) === 1;

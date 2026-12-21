@@ -472,11 +472,12 @@ final class AgentMessageControllerTest extends TestCase
             'concurrent session with unsupported final answer' => [true, true],
             'single worker with supported final answer' => [false, false],
             'single worker with unsupported final answer' => [false, true],
+            'unrelated case cannot become a verified finding' => [false, false, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -487,14 +488,15 @@ final class AgentMessageControllerTest extends TestCase
         ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
         $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
         $conversation->messages()->create(['role' => 'user', 'content' => 'Ho fatto un acquisto come ospite.']);
-        $question = 'Come procedo per il reso e le istruzioni?';
+        $question = $caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?';
         $facts = ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.',
             'Dopo la richiesta di reso le istruzioni arrivano via email.'];
         $payment = 'PayPal è disponibile in caso di pagamento rifiutato.';
+        $otherCase = 'Il cliente di un altro reso ha già consegnato il pacco.';
         $sources = [];
-        foreach ([$facts[0], $payment, $facts[1]] as $index => $content) {
+        foreach ([$facts[0], $payment, $facts[1], ...$caseSpecific ? [$otherCase] : []] as $index => $content) {
             $document = KnowledgeDocument::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'source_type' => 'pdf',
-                'title' => 'Manuale '.$index, 'source_path' => "manuals/{$index}.pdf", 'status' => 'active',
+                'title' => 'Manuale '.$index.($caseSpecific ? ($index === 3 ? ' U888888' : ' U999999') : ''), 'source_path' => "manuals/{$index}.pdf", 'status' => 'active',
                 'document_hash' => hash('sha256', $content), 'version_hash' => hash('sha256', $content.'v1')]);
             $chunk = $document->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'crm', 'chunk_order' => 0,
                 'chunk_text' => $content, 'chunk_hash' => hash('sha256', $content)]);
@@ -502,7 +504,7 @@ final class AgentMessageControllerTest extends TestCase
         }
         $search = Mockery::mock(ChatRetrievalService::class)->makePartial();
         $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'reso ospite')
-            ->andReturn(new SearchResult(collect([$sources[0], $sources[1]]), collect(), collect()));
+            ->andReturn(new SearchResult(collect([$sources[0], $sources[1], ...$caseSpecific ? [$sources[3]] : []]), collect(), collect()));
         $search->shouldReceive('retrieve')->once()->withArgs(fn (string $query) => $query === 'istruzioni reso')
             ->andReturn(new SearchResult(collect([$sources[0], $sources[2]]), collect(), collect()));
         $this->app->instance(ChatRetrievalService::class, $search);
@@ -533,7 +535,7 @@ final class AgentMessageControllerTest extends TestCase
         $finalPrompt = null;
         $interimBeforeFinal = 0;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -549,6 +551,7 @@ final class AgentMessageControllerTest extends TestCase
                 $this->assertSame($question, $input['question']);
                 $findings = [];
                 foreach ($input['sources'] as $source) {
+                    if ($caseSpecific) $this->assertStringNotContainsString($otherCase, $source['content']);
                     foreach ([$facts[0], $facts[1], $payment] as $fact) {
                         if (str_contains($source['content'], $fact)) {
                             $findings[] = ['source' => $source['id'], 'text' => $fact, 'quote' => $fact];
@@ -572,7 +575,8 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($concurrent, $run->usesConcurrentSession());
         $this->assertTrue(data_get($run->input_json, 'verified_research'));
         $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
-            'action' => 'research', 'requires_research' => true, 'follow_up_target' => 'sources']]]);
+            'action' => 'research', 'requires_research' => true, 'follow_up_target' => 'sources',
+            ...$caseSpecific ? ['focus' => ['identifiers' => ['U999999']]] : []]]]);
         for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) {
             app(AgentRunHandler::class)->handle($run->fresh());
         }
@@ -594,7 +598,13 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($previews->count(), $run->events()->where('type', 'research.result')->count());
     }
 
-    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(): void
+    public static function progressiveApiRecordModes(): array
+    {
+        return ['semantic facts' => [false, false], 'literal status and total plus additional details' => [true, false], 'only literal business fields requested' => [true, true], 'raw declared API fields requested' => [true, true, true], 'invalid interpretation with explicit values' => [true, false, false, true]];
+    }
+
+    #[DataProvider('progressiveApiRecordModes')]
+    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(bool $literalFields, bool $literalOnly, bool $rawFields = false, bool $interpretationFailed = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => false, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -605,6 +615,9 @@ final class AgentMessageControllerTest extends TestCase
         ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
         $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
         $question = 'Cerca i dettagli del cliente per U999999, indirizzo di spedizione e giacenza degli articoli.';
+        if ($literalOnly) $question = 'Per U999999 riporta stato attuale e totale nella valuta originale.';
+        elseif ($literalFields) $question .= ' Riporta anche stato attuale e totale nella valuta originale.';
+        $literalFact = 'U999999 · Stato SPEDITO · Totale 245 USD';
         $barcode = 8057807017696;
         $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', 'L’articolo SKU1 è stato ordinato in quantità 1.'];
         $stockFact = 'Per SKU1 la giacenza nel magazzino 1 è 0.';
@@ -616,10 +629,18 @@ final class AgentMessageControllerTest extends TestCase
                 'status' => 'active', 'endpoint_type' => 'list', 'items_path' => $path, 'identity_fields' => $identities,
                 'tool_definition' => ['name' => $name, 'description' => 'Retrieve '.$endpoint, 'input_schema' => ['type' => 'object',
                     'properties' => [$parameter => ['type' => 'string']], 'required' => [$parameter]]]]);
+            if ($path === 'order') $route->forceFill(['output_schema' => ['type' => 'object', 'properties' => ['order' => ['type' => 'array',
+                'items' => ['type' => 'object', 'properties' => [
+                    'ord_codiceweb' => ['type' => 'string', 'x-field' => 'reference'],
+                    'stato_ordine' => ['type' => 'string', 'x-field' => 'status'],
+                    'ord_totale_finale' => ['type' => 'number', 'x-field' => 'total'],
+                    'valute_codice' => ['type' => 'string', 'x-field' => 'currency'],
+                ]]]]]])->save();
             \Padosoft\AskMyDocsConnectorApi\Models\ApiRouteParameter::create(['tenant_id' => 'acme', 'api_route_id' => $route->id,
                 'name' => $parameter, 'location' => 'query', 'source' => 'llm', 'type' => 'string', 'required' => true]);
         }
         $order = ['ord_codiceweb' => 'U999999', 'cliente' => 'Cliente Demo', 'indirizzo' => 'Via Prova 1',
+            'stato_ordine' => 'SPEDITO', 'ord_totale_finale' => 245, 'valute_codice' => 'USD',
             'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'EAN13' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
         $stock = ['IDArtCod' => $barcode, 'giacenza' => 0, 'IDMagazzino' => 1];
         $unrelated = 'Pagamenti rifiutati e procedure di reso.';
@@ -629,7 +650,7 @@ final class AgentMessageControllerTest extends TestCase
         $chunk = $document->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'crm', 'chunk_order' => 0,
             'chunk_text' => $unrelated, 'chunk_hash' => hash('sha256', $unrelated)]);
         $retrieval = Mockery::mock(ChatRetrievalService::class)->makePartial();
-        $retrieval->shouldReceive('retrieve')->once()->andReturn(new SearchResult(collect([['chunk_id' => $chunk->id,
+        $retrieval->shouldReceive('retrieve')->times($literalOnly ? 0 : 1)->andReturn(new SearchResult(collect([['chunk_id' => $chunk->id,
             'chunk_text' => $unrelated, 'document' => $document->toArray()]]), collect(), collect()));
         $this->app->instance(ChatRetrievalService::class, $retrieval);
         Http::preventStrayRequests();
@@ -658,12 +679,21 @@ final class AgentMessageControllerTest extends TestCase
         $finalPrompt = null;
         $interimBeforeFinal = 0;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($barcode, $orderFacts, $stockFact, $conversation, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($barcode, $orderFacts, $stockFact, $literalFields, $literalOnly, $literalFact, $conversation, $interpretationFailed, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
+                if (count($input['completed_actions']) > 0 && ! $interpretationFailed) {
+                    $this->assertSame($barcode, data_get($input, 'collected_evidence.api_tools.0.result.order.0.articoli.0.articolo.0.EAN13'));
+                    $this->assertTrue(data_get($input, 'collected_evidence.document_text_in_evidence_summary'));
+                    $this->assertNotEmpty(data_get($input, 'collected_evidence.verified_findings'));
+                    if (count($input['completed_actions']) > 1) {
+                        $this->assertArrayNotHasKey('evidence', data_get($input, 'collected_evidence.documents.0'));
+                        $this->assertNotEmpty(data_get($input, 'evidence_summary.documents.0.evidence.0.excerpt'));
+                    }
+                }
                 $actions = match (count($input['completed_actions'])) {
                     0 => [['id' => 'order', 'tool' => 'gescat_cerca_ordini', 'arguments' => ['ord_codiceweb' => 'U999999'], 'depends_on' => [], 'purpose' => 'Retrieve order']],
-                    1 => [['id' => 'stock', 'tool' => 'get_giacenze_by_barcode', 'arguments' => ['barcode' => (string) $barcode], 'depends_on' => ['order'], 'purpose' => 'Retrieve inventory'],
+                    1 => $literalOnly ? [] : [['id' => 'stock', 'tool' => 'get_giacenze_by_barcode', 'arguments' => ['barcode' => (string) $barcode], 'depends_on' => ['order'], 'purpose' => 'Retrieve inventory'],
                         ['id' => 'kb', 'tool' => 'search_knowledge_base', 'arguments' => ['query' => 'U999999'], 'depends_on' => [], 'purpose' => 'Find possible guidance']],
                     default => [],
                 };
@@ -671,10 +701,15 @@ final class AgentMessageControllerTest extends TestCase
                     'decision' => $actions === [] ? 'answer' : 'tools', 'actions' => $actions]]]);
             }
             if (($options['response_format']['type'] ?? null) === 'json_object') {
+                $this->assertFalse($literalOnly, 'Literal-only record needs no model extraction.');
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $findings = [];
                 foreach ($input['sources'] as $source) {
                     if (isset($source['record']['ord_codiceweb'])) {
+                        if ($literalFields) {
+                            $this->assertContains($literalFact, $input['already_verified']);
+                            $this->assertGreaterThan(0, $conversation->messages()->where('metadata->session_interim', true)->count());
+                        }
                         $findings[] = ['source' => $source['id'], 'text' => $orderFacts[0], 'fields' => ['ord_codiceweb', 'cliente', 'indirizzo']];
                         $findings[] = ['source' => $source['id'], 'text' => $orderFacts[1], 'fields' => ['articoli.0.articolo.0.art_pcode', 'articoli.0.articolo.0.art_qta']];
                     } else {
@@ -688,29 +723,47 @@ final class AgentMessageControllerTest extends TestCase
             }
             $finalPrompt = $messages;
             $interimBeforeFinal = $conversation->messages()->where('metadata->session_interim', true)->count();
-            return new AiResponse(implode("\n\n", [...$orderFacts, $stockFact]), 'fake', 'fake-agent', finishReason: 'stop');
+            return new AiResponse(implode("\n\n", $literalOnly ? [$literalFact] : [...($literalFields ? [$literalFact] : []), ...$orderFacts, $stockFact]), 'fake', 'fake-agent', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
         $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])->assertAccepted();
         $run = AgentRun::query()->where('run_id', $response->json('run_id'))->firstOrFail();
         $this->assertTrue(data_get($run->input_json, 'verified_research'));
-        $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
-            'action' => 'research', 'requires_research' => true, 'focus' => ['identifiers' => ['U999999']],
+        $run->update(['result_json' => ['question_understanding' => $interpretationFailed
+            ? ['available' => false, 'intent' => $question, 'failure_reason' => 'invalid_json']
+            : ['available' => true, 'language' => 'it', 'intent' => $question,
+            'action' => 'research', 'requires_research' => true, 'focus' => ['identifiers' => ['U999999'], 'fields' => $literalOnly ? ($rawFields ? ['stato_ordine', 'ord_totale_finale', 'valute_codice'] : ['status', 'total', 'currency']) : ($literalFields ? ['status', 'total', 'currency', 'items', 'customer'] : [])],
+            ...$literalFields && ! $literalOnly ? ['subquestions' => [
+                ['identifiers' => ['U999999'], 'fields' => ['items', 'customer'], 'deliverable' => ['kind' => 'summary', 'quantity' => null, 'freshness' => 'source_context']],
+                ['identifiers' => ['U999999'], 'fields' => ['status', 'total', 'currency'], 'deliverable' => ['kind' => 'answer', 'quantity' => null, 'freshness' => 'current']],
+            ]] : [],
             'deliverable' => ['kind' => 'summary', 'quantity' => null, 'freshness' => 'current']]]]);
         for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) app(AgentRunHandler::class)->handle($run->fresh());
         $run->refresh();
         $this->assertSame('completed', $run->status, json_encode($run->result_json['response'] ?? null));
         $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
-        $this->assertSame(2, $interimBeforeFinal);
+        $this->assertSame($literalOnly ? 1 : ($literalFields ? 3 : 2), $interimBeforeFinal);
+        if ($literalOnly) {
+            $this->assertStringContainsString($literalFact, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
+            $this->assertCount(1, data_get($run->result_json, 'response.tool_sources'));
+            $this->assertSame([$literalFact], array_column(data_get($run->result_json, 'response.grounding.claims'), 'text'));
+            return;
+        }
         $this->assertStringContainsString($stockFact, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
         $this->assertStringNotContainsString('Do not repeat', json_encode($finalPrompt));
         $this->assertStringNotContainsString($unrelated, json_encode($finalPrompt));
         $this->assertSame([], data_get($run->result_json, 'response.citations'));
         $this->assertCount(2, data_get($run->result_json, 'response.tool_sources'));
         $claims = data_get($run->result_json, 'response.grounding.claims');
-        $this->assertSame([...$orderFacts, $stockFact], array_column($claims, 'text'));
-        $this->assertSame(0, $claims[2]['record_fields']['giacenza']);
-        $this->assertCount(1, $claims[2]['lineage']);
+        $this->assertSame([...($literalFields ? [$literalFact] : []), ...$orderFacts, $stockFact], array_column($claims, 'text'));
+        if ($literalFields) {
+            $this->assertSame('literal_record_fields', $claims[0]['verification']);
+            $this->assertSame(245, $claims[0]['record_fields']['ord_totale_finale']);
+            $this->assertSame('USD', $claims[0]['record_fields']['valute_codice']);
+        }
+        $stockClaim = $claims[array_key_last($claims)];
+        $this->assertSame(0, $stockClaim['record_fields']['giacenza']);
+        $this->assertCount(1, $stockClaim['lineage']);
         $this->assertCount(1, $run->toolExecutions()->where('tool_name', 'get_giacenze_by_barcode')->sole()->result_meta_json['argument_bindings']);
     }
 

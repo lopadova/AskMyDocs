@@ -42,6 +42,27 @@ final class CombinedQuestionPreprocessorTest extends TestCase
         $this->assertNull(QuestionUnderstanding::fromArray($result->toArray())->initialPlan);
     }
 
+    public function test_malformed_combined_json_recovers_interpretation_separately(): void
+    {
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithProvider')->twice()->andReturnUsing(function ($provider, $system, $messages, $options) {
+            $input = json_decode($messages[0]['content'], true);
+            $schema = $options['response_format']['json_schema']['schema'];
+            if (! isset($input['validation_error'])) {
+                $this->assertArrayHasKey('initial_plan', $schema['properties']);
+                return new AiResponse('{broken', 'fake', 'fake');
+            }
+            $this->assertSame('invalid_json', $input['validation_error']);
+            $this->assertArrayNotHasKey('initial_plan', $schema['properties']);
+            $this->assertSame(8192, $options['max_tokens']);
+            $this->assertSame(['effort' => 'none'], $options['reasoning']);
+            return new AiResponse(json_encode([...$this->payload(), 'deliverable' => ['kind' => 'answer', 'quantity' => null, 'freshness' => 'current']]), 'fake', 'fake');
+        });
+        $result = (new ChatQuestionPreprocessor($ai))->interpret('Stato ordine', initialPlanning: $this->planning(), textSession: true);
+        $this->assertTrue($result->available);
+        $this->assertNull($result->initialPlan);
+    }
+
     public function test_missing_or_malformed_plan_does_not_retry_valid_interpretation(): void
     {
         foreach ([null, 'invalid'] as $plan) {

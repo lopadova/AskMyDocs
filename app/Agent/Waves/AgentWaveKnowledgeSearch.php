@@ -336,7 +336,11 @@ final class AgentWaveKnowledgeSearch
     private function identifiersForQuery(string $query, QuestionUnderstanding $understanding): array
     {
         if (! $understanding->available) {
-            return [];
+            // A failed interpretation cannot invent an entity. Literal alphanumeric
+            // references copied into both the original request and the search remain
+            // safe discovery anchors; source access and relevance are checked later.
+            return array_values(array_filter(EvidenceProjector::literalCodeCandidates($query),
+                fn ($id) => EvidenceProjector::contains($understanding->intent, $id)));
         }
         // The source/system name may be a literal mention without being the
         // subject (for example "ORDER-A in Gescat"). Do not turn it into a

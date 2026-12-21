@@ -171,6 +171,8 @@ final class AgentWaveCoordinator
                         'question_understanding' => data_get($run->result_json, 'question_understanding'),
                         ...isset($run->result_json['session_context_gap']) ? ['session_context_gap' => $run->result_json['session_context_gap']] : [],
                         'previous_waves' => data_get($run->result_json, 'waves', []),
+                        'verified_research_findings' => app(\App\Agent\AgentVerifiedResearch::class)->planningFindings($run,
+                            new AgentLoopOutcome('answer', $evidence, $completed)),
                     ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE))), ['wait_reason' => 'provider_response']);
                 if (! $plan->shouldCallTools() && ! $evidence->hasEvidence() && $completed === [] && $sessionEvidence
                     && data_get($run->result_json, 'question_understanding.requires_research') === true) {
@@ -354,9 +356,10 @@ final class AgentWaveCoordinator
             if ($orders !== null) {
                 $waveTimeout = app(AgentRunDeadline::class)->remaining($run);
             }
-            $pending = $interactions = $adopted = [];
-            $adopt = function (string $id, mixed $observation) use ($run, $ready, $started, $waveId, $budget, $orders,
-                &$adopted, &$pending, &$evidence, &$completed, &$results, &$interactions, &$confirmation): void {
+            $mixedReview = array_filter($ready, static fn ($item) => $item['tool']->kind === 'api' && $item['tool']->readOnly) !== [];
+            $pending = $interactions = $adopted = $reviews = [];
+            $adopt = function (string $id, mixed $observation) use ($run, $ready, $started, $waveId, $budget, $orders, $mixedReview,
+                &$adopted, &$pending, &$evidence, &$completed, &$results, &$interactions, &$confirmation, &$reviews): void {
                 $item = $ready[$id];
                 $adopted[$id] = true;
                 if (! $observation instanceof AgentToolActionResult) {
@@ -438,7 +441,15 @@ final class AgentWaveCoordinator
                     $orders?->publishObservation($run, $execution->id, $completed);
                 });
                 if ($review !== null) {
-                    app(\App\Agent\AgentVerifiedResearch::class)->observe($run, $review[0], $evidence->jsonSerialize(), $review[1]);
+                    $verified = app(\App\Agent\AgentVerifiedResearch::class);
+                    if ($mixedReview) {
+                        $reviews[] = $review;
+                        if ($review[0]->tool_kind === 'api') {
+                            $verified->observeApiFields($run, $evidence->jsonSerialize(), $review[0]->id);
+                        }
+                    } else {
+                        $verified->observe($run, $review[0], $evidence->jsonSerialize(), $review[1]);
+                    }
                 }
             };
             $observations = $this->diagnostics->measure($run, 'wave.execute', function () use ($tasks, $run, $waveTimeout, $sessionEvidence, $orders, $adopt): array {
@@ -460,6 +471,12 @@ final class AgentWaveCoordinator
                     $observation = new AgentToolActionResult(['_api_tool_pending' => $registered[$item['execution']->id]], 0, false);
                 }
                 $adopt($id, $observation);
+            }
+            // In mixed waves, all completed tool observations are durably adopted.
+            // Review structured results before documentary extraction.
+            usort($reviews, static fn ($a, $b) => ($b[0]->tool_kind === 'api') <=> ($a[0]->tool_kind === 'api'));
+            foreach ($reviews as [$execution, $observationData]) {
+                app(\App\Agent\AgentVerifiedResearch::class)->observe($run, $execution, $evidence->jsonSerialize(), $observationData);
             }
             $this->checkpoint($run, $evidence, $completed, $results);
             $wave['status'] = $pending === [] ? 'completed' : 'waiting';

@@ -22,7 +22,10 @@ final readonly class ChatQuestionPreprocessor
         $correction = null;
         $correctionDetails = [];
         for ($attempt = 0; $attempt < 2; $attempt++) {
-            $result = $this->attempt($question, $conversationContext, $profile, $reasoningContext, $capabilities, $correction, $initialPlanning, $correctionDetails, $textSession);
+            // A malformed combined response may have spent its output budget on
+            // planning. Recover the interpretation first; its plan can be made later.
+            $planning = $textSession && $correction === 'invalid_json' ? null : $initialPlanning;
+            $result = $this->attempt($question, $conversationContext, $profile, $reasoningContext, $capabilities, $correction, $planning, $correctionDetails, $textSession);
             if ($result->available || $result->failureReason === 'provider_unavailable') {
                 return $result;
             }
@@ -220,6 +223,7 @@ MEMORY;
                 [
                     'model' => $model,
                     'temperature' => 0,
+                    ...$correction === 'invalid_json' && $textSession ? ['max_tokens' => 8192, 'reasoning' => ['effort' => 'none']] : [],
                     ...($initialPlanning['two_call_search'] ?? false) && $correction === null ? ['cached_capabilities_only' => true] : [],
                     'response_format' => ['type' => 'json_schema', 'json_schema' => ['name' => 'chat_question_understanding', 'strict' => true, 'schema' => $manual['schema'] ?? $schema]],
                 ],

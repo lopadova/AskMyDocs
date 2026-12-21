@@ -25,7 +25,9 @@ final class AgentWaveKnowledgeSearchTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_exact_sources_survive_semantic_failure_and_obey_scope_and_boundaries(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_exact_sources_survive_semantic_failure_and_obey_scope_and_boundaries(bool $interpretationFailed): void
     {
         app(TenantContext::class)->set('acme');
         $wanted = $this->document('acme', 'orders', 'Messaggio generico', ['Introduzione.', 'Il documento U532638 è completo.']);
@@ -40,10 +42,12 @@ final class AgentWaveKnowledgeSearchTest extends TestCase
                 throw new \RuntimeException('embedding timeout');
             });
         $this->app->instance(ChatRetrievalService::class, $retrieval);
-        $run = new AgentRun(['result_json' => ['question_understanding' => ['available' => true,
-            'focus' => ['identifiers' => ['U532638']], 'mentions' => []]]]);
+        $run = new AgentRun(['result_json' => ['question_understanding' => $interpretationFailed
+            ? ['available' => false, 'intent' => 'Trova U532638', 'failure_reason' => 'invalid_json']
+            : ['available' => true, 'focus' => ['identifiers' => ['U532638']], 'mentions' => []]]]);
         $context = new AgentExecutionContext('run', 'acme', 'orders', 'chat', 'user', '1', 'it', 'UTC');
-        $result = app(AgentWaveKnowledgeSearch::class)->search('Trova U532638', $run, $context, new RetrievalFilters(projectKeys: ['orders']));
+        $result = app(AgentWaveKnowledgeSearch::class)->search($interpretationFailed ? 'Trova U532638 U532638R_1' : 'Trova U532638',
+            $run, $context, new RetrievalFilters(projectKeys: ['orders']));
         $this->assertSame([$wanted->id], array_column($result->body['documents'], 'document_id'));
         $this->assertStringContainsString('U532638', $result->body['documents'][0]['evidence'][0]['content']);
         $this->assertTrue($result->stats['semantic_lookup_error']);
