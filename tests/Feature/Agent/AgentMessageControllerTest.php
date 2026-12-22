@@ -478,11 +478,12 @@ final class AgentMessageControllerTest extends TestCase
             'reported customer requests survive merged current intent without explicit source' => [false, false, true, true, true, true],
             'unsupported draft is repaired using the verified findings' => [false, false, true, false, false, false, true],
             'unsupported documentary paraphrase is repaired from the original quote' => [false, false, true, false, false, false, false, true],
+            'six candidates retain paired verification within the decision limit' => [false, false, true, false, false, false, false, false, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -551,7 +552,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -593,6 +594,10 @@ final class AgentMessageControllerTest extends TestCase
                         }
                     }
                 }
+                if ($maxFindings && ($extra = array_values(array_filter($findings, static fn ($finding) => $finding['text'] === $payment))) !== []) {
+                    $findings = array_values(array_filter($findings, static fn ($finding) => ! str_contains($finding['text'], 'due mesi')));
+                    while (count($findings) < 6) $findings[] = $extra[0];
+                }
                 return new AiResponse(json_encode(['findings' => $findings], JSON_THROW_ON_ERROR), 'fake', 'fake-agent', finishReason: 'stop');
             }
             $finalPrompt = $messages;
@@ -628,6 +633,10 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame(implode("\n\n", $facts), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
         if ($missedFact) $this->assertTrue($revisited);
         if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
+        if ($maxFindings) {
+            Http::assertSent(fn ($request) => isset($request['questions']['fact_5'], $request['questions']['relevance_5'])
+                && count($request['questions']) === 2);
+        }
         $this->assertCount(2, data_get($run->result_json, 'response.citations'));
         $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
         $this->assertSame($previews->count(), $run->events()->where('type', 'research.result')->count());

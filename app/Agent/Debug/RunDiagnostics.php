@@ -206,7 +206,7 @@ final class RunDiagnostics
             'finish_reason', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'max_output_tokens',
             'response_content_bytes', 'response_tool_call_count',
             'submission_error', 'submission_source', 'submission_actual_type', 'submission_bytes', 'submission_shape',
-            'json_error_code', 'claims_type', 'claim_count', 'completeness_state', 'schema_keyword', 'validation_code',
+            'json_error_code', 'claims_type', 'claim_count', 'check_outcomes', 'completeness_state', 'schema_keyword', 'validation_code',
             'provider_error', 'http_status', 'curl_errno'];
         $safe = $this->technicalValues(array_intersect_key($metadata, array_flip($keys)));
         if (isset($metadata['runtime']) && is_array($metadata['runtime'])) {
