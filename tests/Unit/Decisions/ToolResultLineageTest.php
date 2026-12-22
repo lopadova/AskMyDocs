@@ -152,6 +152,23 @@ final class ToolResultLineageTest extends TestCase
         $this->assertSame([], $service->capture(['barcode' => $barcode], ['barcode' => $barcode], $completed, ['api_tools' => [$parent]]));
     }
 
+    public function test_repeated_barcode_aliases_are_one_item_but_distinct_items_remain_ambiguous(): void
+    {
+        $barcode = 8057807017696;
+        $item = ['IDArtCod' => $barcode, 'sku' => 'SKU1', 'barcode' => [['EAN13' => $barcode]]];
+        $parent = $this->observation(11, ['rows' => [['reference' => 'ORDER-Q91', 'articoli' => [['articolo' => [$item]]]]]]);
+        $parent['presentation']['record_collections'] = [['role' => 'items', 'path' => 'articoli.*.articolo.*']];
+        $service = new ToolResultLineage;
+        $completed = [['id' => 'order', 'execution_id' => 11, 'status' => 'completed']];
+        $args = ['barcode' => (string) $barcode];
+        $bindings = $service->capture($args, $args, $completed, ['api_tools' => [$parent]]);
+        $this->assertCount(1, $bindings);
+        $this->assertSame('rows.0.articoli.0.articolo.0.IDArtCod', $bindings[0]['source_path']);
+        $parent['result']['rows'][0]['articoli'][0]['articolo'][] = $item;
+        $parent['evidence_hash'] = hash('sha256', json_encode($parent['result'], JSON_UNESCAPED_UNICODE));
+        $this->assertSame([], $service->capture($args, $args, $completed, ['api_tools' => [$parent]]));
+    }
+
     public function test_leading_zero_identifiers_are_not_conflated_with_numbers(): void
     {
         $e = $this->fixture('0007654321098765');

@@ -475,11 +475,13 @@ final class AgentMessageControllerTest extends TestCase
             'unrelated case cannot become a verified finding' => [false, false, true],
             'second review of exact case recovers a missed fact' => [false, false, true, true],
             'explicit sources survive merged current intent and use source passages' => [false, false, true, true, true],
+            'reported customer requests survive merged current intent without explicit source' => [false, false, true, true, true, true],
+            'unsupported draft is repaired using the verified findings' => [false, false, true, false, false, false, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -490,10 +492,11 @@ final class AgentMessageControllerTest extends TestCase
         ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
         $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
         $conversation->messages()->create(['role' => 'user', 'content' => 'Ho fatto un acquisto come ospite.']);
-        $question = $mergedCurrent ? 'Dalle email archiviate, per U999999 come procedo per il reso e le istruzioni?'
-            : ($caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?');
-        $facts = ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.',
-            'Dopo la richiesta di reso le istruzioni arrivano via email.'];
+        $question = $reportedCurrent ? 'Per U999999 il cliente non riesce a consegnare il pacco; cosa chiede e perché?'
+            : ($mergedCurrent ? 'Dalle email archiviate, per U999999 come procedo per il reso e le istruzioni?'
+                : ($caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?'));
+        $facts = $reportedCurrent ? ['Il cliente segnala che il codice non viene riconosciuto.', 'Il cliente chiede una nuova etichetta.']
+            : ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.', 'Dopo la richiesta di reso le istruzioni arrivano via email.'];
         $payment = 'PayPal è disponibile in caso di pagamento rifiutato.';
         $otherCase = 'Il cliente di un altro reso ha già consegnato il pacco.';
         $sources = [];
@@ -513,11 +516,11 @@ final class AgentMessageControllerTest extends TestCase
         $this->app->instance(ChatRetrievalService::class, $search);
         $rejected = [];
         Http::preventStrayRequests();
-        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer) {
+        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer) {
             $answers = [];
             foreach ($request['questions'] as $key => $criterion) {
                 if ($criterion['type'] === 'noul') {
-                    $probability = $key === 'supported' && $unsupportedAnswer ? .01 : .99;
+                    $probability = $key === 'supported' && ($unsupportedAnswer || ($repairAnswer && str_contains(data_get($request->data(), 'state.answer', ''), 'rimborso è integrale'))) ? .01 : .99;
                     if (str_starts_with($key, 'fact_')) {
                         $index = (int) substr($key, 5);
                         $claim = data_get($request->data(), 'state.candidates.'.$index);
@@ -539,7 +542,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -577,7 +580,8 @@ final class AgentMessageControllerTest extends TestCase
             }
             $finalPrompt = $messages;
             $interimBeforeFinal = $conversation->messages()->where('metadata->session_interim', true)->count();
-            return new AiResponse(implode("\n\n", $facts).($unsupportedAnswer ? "\n\nIl rimborso è integrale." : ''), 'fake', 'fake-agent', finishReason: 'stop');
+            $firstDraft = ! str_contains($messages[array_key_last($messages)]['content'], 'previous draft was not verified');
+            return new AiResponse(implode("\n\n", $facts).($unsupportedAnswer || ($repairAnswer && $firstDraft) ? "\n\nIl rimborso è integrale." : ''), 'fake', 'fake-agent', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
         $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])
@@ -606,6 +610,7 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($facts, $previews->flatMap(fn ($message) => array_column($message->metadata['grounding']['claims'], 'text'))->all());
         $this->assertSame(implode("\n\n", $facts).($unsupportedAnswer ? "\n\nNon ho potuto verificare una risposta completa a tutti i punti della domanda." : ''), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
         if ($missedFact) $this->assertTrue($revisited);
+        if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
         $this->assertCount(2, data_get($run->result_json, 'response.citations'));
         $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
         $this->assertSame($previews->count(), $run->events()->where('type', 'research.result')->count());
@@ -650,13 +655,18 @@ final class AgentMessageControllerTest extends TestCase
                     'stato_ordine' => ['type' => 'string', 'x-field' => 'status'],
                     'ord_totale_finale' => ['type' => 'number', 'x-field' => 'total'],
                     'valute_codice' => ['type' => 'string', 'x-field' => 'currency'],
+                    'articoli' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
+                        'articolo' => ['type' => 'array', 'x-field' => 'items', 'items' => ['type' => 'object', 'properties' => [
+                            'art_pcode' => ['type' => 'string', 'x-field' => 'reference'],
+                        ]]],
+                    ]]],
                 ]]]]]])->save();
             \Padosoft\AskMyDocsConnectorApi\Models\ApiRouteParameter::create(['tenant_id' => 'acme', 'api_route_id' => $route->id,
                 'name' => $parameter, 'location' => 'query', 'source' => 'llm', 'type' => 'string', 'required' => true]);
         }
         $order = ['ord_codiceweb' => 'U999999', 'cliente' => 'Cliente Demo', 'indirizzo' => 'Via Prova 1',
             'stato_ordine' => 'SPEDITO', 'ord_totale_finale' => 245, 'valute_codice' => 'USD',
-            'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'EAN13' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
+            'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'EAN13' => $barcode, 'IDArtCod' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
         $stock = ['IDArtCod' => $barcode, 'giacenza' => 0, 'IDMagazzino' => 1];
         $unrelated = 'Pagamenti rifiutati e procedure di reso.';
         $document = KnowledgeDocument::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'source_type' => 'markdown',
@@ -726,7 +736,7 @@ final class AgentMessageControllerTest extends TestCase
                             $this->assertContains($literalFact, $input['already_verified']);
                             $this->assertGreaterThan(0, $conversation->messages()->where('metadata->session_interim', true)->count());
                         }
-                        $findings[] = ['source' => $source['id'], 'text' => $orderFacts[0], 'fields' => ['ord_codiceweb', 'cliente', 'indirizzo']];
+                        $findings[] = ['source' => $source['id'], 'text' => $orderFacts[0], 'fields' => ['cliente', 'indirizzo']];
                         $findings[] = ['source' => $source['id'], 'text' => $orderFacts[1], 'fields' => ['articoli.0.articolo.0.art_pcode', 'articoli.0.articolo.0.art_qta']];
                     } else {
                         $this->assertContains('U999999', $source['linked_identifiers']);
@@ -784,6 +794,7 @@ final class AgentMessageControllerTest extends TestCase
             $this->assertSame(245, $claims[0]['record_fields']['ord_totale_finale']);
             $this->assertSame('USD', $claims[0]['record_fields']['valute_codice']);
         }
+        $this->assertSame('U999999', $claims[$literalFields ? 1 : 0]['record_fields']['ord_codiceweb']);
         $stockClaim = $claims[array_key_last($claims)];
         $this->assertSame(0, $stockClaim['record_fields']['giacenza']);
         $this->assertCount(1, $stockClaim['lineage']);

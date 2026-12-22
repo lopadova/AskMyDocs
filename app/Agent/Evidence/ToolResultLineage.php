@@ -103,7 +103,7 @@ final class ToolResultLineage
         return $anchored;
     }
 
-    /** Recover a literal barcode only if a unique typed field of a completed record supplied it. */
+    /** Recover a literal barcode only if a unique typed field or item of a completed record supplied it. */
     private function barcodeBinding(string $argumentPath, mixed $value, array $resolved, array $completed, array $evidence): ?array
     {
         $identifier = $this->identifier($value);
@@ -115,15 +115,19 @@ final class ToolResultLineage
             $parent = $this->observation($evidence, $action['execution_id']);
             if ($parent === null || ! $this->intact($parent)) continue;
             foreach (EvidenceProjector::records($parent) as $entry) {
-                $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$matches, $parent, $identifier, $argumentPath): void {
+                $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$matches, $parent, $entry, $identifier, $argumentPath): void {
                     if ($depth > 12 || count($matches) > 1) return;
                     foreach ($record as $field => $fieldValue) {
                         $path = $prefix === '' ? (string) $field : $prefix.'.'.$field;
                         if (is_array($fieldValue)) {
                             $walk($fieldValue, $path, $depth + 1);
                         } elseif (EvidenceProjector::isProductBarcodeField((string) $field) && $this->identifier($fieldValue) === $identifier && $this->exactPath($path)) {
-                            $matches[] = ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
-                                'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
+                            $item = $this->barcodeItemPath($parent, $entry['path'], $path);
+                            $key = $parent['execution_id'].':'.($item ?? $path);
+                            if (! isset($matches[$key]) || strlen($path) < strlen($matches[$key]['source_path'])) {
+                                $matches[$key] = ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
+                                    'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
+                            }
                         }
                     }
                 };
@@ -131,7 +135,19 @@ final class ToolResultLineage
                 if (count($matches) > 1) return null;
             }
         }
-        return count($matches) === 1 ? $matches[0] : null;
+        return count($matches) === 1 ? reset($matches) : null;
+    }
+
+    /** Multiple barcode aliases are one identity only inside the same declared item. */
+    private function barcodeItemPath(array $parent, string $recordPath, string $sourcePath): ?string
+    {
+        foreach ($parent['presentation']['record_collections'] ?? [] as $collection) {
+            if (($collection['role'] ?? null) !== 'items' || ! is_string($collection['path'] ?? null)) continue;
+            $prefix = $recordPath === '$' ? '' : preg_quote($recordPath, '/').'\.';
+            $pattern = str_replace('\*', '[0-9]+', preg_quote($collection['path'], '/'));
+            if (preg_match('/^('.$prefix.$pattern.')\./D', $sourcePath, $match) === 1) return $match[1];
+        }
+        return null;
     }
 
     private function observation(array $evidence, int $execution): ?array
