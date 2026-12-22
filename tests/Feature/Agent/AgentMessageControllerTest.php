@@ -477,11 +477,12 @@ final class AgentMessageControllerTest extends TestCase
             'explicit sources survive merged current intent and use source passages' => [false, false, true, true, true],
             'reported customer requests survive merged current intent without explicit source' => [false, false, true, true, true, true],
             'unsupported draft is repaired using the verified findings' => [false, false, true, false, false, false, true],
+            'unsupported documentary paraphrase is repaired from the original quote' => [false, false, true, false, false, false, false, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -550,7 +551,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -564,6 +565,14 @@ final class AgentMessageControllerTest extends TestCase
             if (($options['response_format']['type'] ?? null) === 'json_object') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $this->assertSame($question, $input['question']);
+                if (isset($input['drafts'])) {
+                    $this->assertTrue($repairDocument);
+                    $repairs = [];
+                    foreach ($input['drafts'] as $draft) {
+                        foreach ($facts as $fact) if (str_contains($draft['quote'], $fact)) $repairs[] = ['id' => $draft['id'], 'text' => $fact];
+                    }
+                    return new AiResponse(json_encode(['repairs' => $repairs], JSON_THROW_ON_ERROR), 'fake', 'fake-agent', finishReason: 'stop');
+                }
                 $findings = [];
                 $secondRead = str_contains($system, 'This is a second read');
                 $revisited = $revisited || $secondRead;
@@ -572,9 +581,9 @@ final class AgentMessageControllerTest extends TestCase
                     foreach ([$facts[0], $facts[1], $payment] as $fact) {
                         if ($missedFact && $fact === $facts[1] && ! $secondRead) continue;
                         if (str_contains($source['content'], $fact)) {
-                            $findings[] = ['source' => $source['id'], 'text' => $fact, ...($mergedCurrent
+                            $findings[] = ['source' => $source['id'], 'text' => $repairDocument && $fact !== $payment ? 'Il rimborso è integrale.' : $fact, ...($mergedCurrent
                                 ? ['passage_start' => 0, 'passage_end' => 0] : ['quote' => $fact])];
-                            if ($fact === $facts[0]) {
+                            if ($fact === $facts[0] && ! $repairDocument) {
                                 $findings[] = ['source' => $source['id'], 'text' => 'Il rimborso è integrale.', 'quote' => $fact];
                                 $findings[] = ['source' => $source['id'], 'text' => 'Reso entro due mesi.', 'quote' => 'Reso entro due mesi.'];
                                 if ($mergedCurrent) {
@@ -645,7 +654,7 @@ final class AgentMessageControllerTest extends TestCase
         elseif ($literalFields) $question .= ' Riporta anche stato attuale e totale nella valuta originale.';
         if ($comparison) $question = 'Confronta stato e totale dell’ordine U999999 con il totale del reso RU123456, nella valuta originale.';
         if ($missingDocuments) $question .= ' Incrocia l’email «Rapporto resi»: perché il cliente chiede il reso?';
-        if ($itemLiteral) $question .= ' Cosa aveva acquistato?';
+        if ($itemLiteral) $question .= ' Che articolo aveva acquistato?';
         $literalFact = 'U999999 · Stato SPEDITO · Totale 245 USD';
         $barcode = 8057807017696;
         $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', $itemLiteral ? 'Nell’ordine U999999: Codice SKU1, Sneaker bianca, variante 40, quantità 1.' : 'L’articolo SKU1 è stato ordinato in quantità 1.'];
