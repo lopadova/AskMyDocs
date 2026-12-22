@@ -73,9 +73,12 @@ final class ToolResultLineage
                 || ! $matchesArgument || ! hash_equals(hash('sha256', $identifier), (string) ($binding['value_hash'] ?? ''))) continue;
             $relative = $entry['path'] === '$' ? $binding['source_path'] : substr($binding['source_path'], strlen($entry['path']) + 1);
             $values = $this->pathValues($entry['record'], $relative);
+            $item = $barcode ? $this->barcodeItem($parent, $entry['path'], $binding['source_path']) : null;
+            $itemReference = isset($item['reference_field']) ? $this->identifier(data_get($parent['result'], $item['path'].'.'.$item['reference_field'])) : null;
             $contexts[] = ['execution_id' => $parent['execution_id'], 'evidence_hash' => $parent['evidence_hash'],
                 'record_path' => $entry['path'], 'source_path' => $binding['source_path'], 'argument_path' => $binding['argument_path'],
                 'identifiers' => $values, 'root_identifiers' => EvidenceProjector::identities($entry['record'], $parent['presentation']['identity_fields'] ?? []),
+                ...($itemReference === null ? [] : ['item_reference' => $itemReference]),
                 'quote' => json_encode($entry['record'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'record' => $entry['record']];
             $contexts = array_slice([...$contexts, ...$this->contexts($evidence, $parent, $entry['path'], $tenant, $project, $depth + 1, $remaining)], 0, 64);
@@ -122,8 +125,8 @@ final class ToolResultLineage
                         if (is_array($fieldValue)) {
                             $walk($fieldValue, $path, $depth + 1);
                         } elseif (EvidenceProjector::isProductBarcodeField((string) $field) && $this->identifier($fieldValue) === $identifier && $this->exactPath($path)) {
-                            $item = $this->barcodeItemPath($parent, $entry['path'], $path);
-                            $key = $parent['execution_id'].':'.($item ?? $path);
+                            $item = $this->barcodeItem($parent, $entry['path'], $path);
+                            $key = $parent['execution_id'].':'.($item['path'] ?? $path);
                             if (! isset($matches[$key]) || strlen($path) < strlen($matches[$key]['source_path'])) {
                                 $matches[$key] = ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
                                     'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
@@ -139,13 +142,16 @@ final class ToolResultLineage
     }
 
     /** Multiple barcode aliases are one identity only inside the same declared item. */
-    private function barcodeItemPath(array $parent, string $recordPath, string $sourcePath): ?string
+    private function barcodeItem(array $parent, string $recordPath, string $sourcePath): ?array
     {
         foreach ($parent['presentation']['record_collections'] ?? [] as $collection) {
             if (($collection['role'] ?? null) !== 'items' || ! is_string($collection['path'] ?? null)) continue;
             $prefix = $recordPath === '$' ? '' : preg_quote($recordPath, '/').'\.';
             $pattern = str_replace('\*', '[0-9]+', preg_quote($collection['path'], '/'));
-            if (preg_match('/^('.$prefix.$pattern.')\./D', $sourcePath, $match) === 1) return $match[1];
+            if (preg_match('/^('.$prefix.$pattern.')\./D', $sourcePath, $match) === 1) {
+                $reference = $collection['fields']['reference'] ?? null;
+                return ['path' => $match[1], 'reference_field' => $this->exactPath($reference) ? $reference : null];
+            }
         }
         return null;
     }

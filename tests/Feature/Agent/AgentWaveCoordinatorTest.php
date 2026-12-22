@@ -436,6 +436,14 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertFalse($verified->discoveryExhausted($run, [], $completed,
             'search_knowledge_base', ['query' => 'U999999 importo']));
         $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'read_knowledge_context', ['document_id' => 7]));
+        $document = ['documents' => [['document_id' => 7, 'title' => 'RU123456', 'evidence' => [['content' => 'Return RU123456', 'evidence_hash' => 'hash-return']]]]];
+        $third = $run->toolExecutions()->create(['logical_index' => 5, 'tool_name' => 'search_knowledge_base', 'tool_kind' => 'knowledge', 'status' => 'completed',
+            'arguments_json' => ['query' => 'RU123456 etichetta'], 'physical_request_count' => 0, 'completed_at' => now()]);
+        $completed[] = ['execution_id' => $third->id, 'tool' => 'search_knowledge_base', 'status' => 'completed'];
+        $this->assertFalse($verified->discoveryExhausted($run, $document, $completed, 'search_knowledge_base', ['query' => 'RU123456 importo']));
+        $run->forceFill(['result_json' => [...$run->result_json, 'verified_research' => ['reviewed' => ['7:hash-return' => true]]]])->save();
+        $this->assertTrue($verified->discoveryExhausted($run, $document, $completed, 'search_knowledge_base', ['query' => 'RU123456 importo']));
+        $this->assertFalse($verified->discoveryExhausted($run, $document, $completed, 'read_knowledge_context', ['document_id' => 7]));
     }
 
     public function test_shared_physical_limit_waits_for_confirmation_after_allowed_sibling_is_merged(): void

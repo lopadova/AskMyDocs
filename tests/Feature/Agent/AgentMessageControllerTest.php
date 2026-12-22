@@ -524,7 +524,15 @@ final class AgentMessageControllerTest extends TestCase
                     if (str_starts_with($key, 'fact_')) {
                         $index = (int) substr($key, 5);
                         $claim = data_get($request->data(), 'state.candidates.'.$index);
-                        if (str_contains($claim['text'], 'integrale') || $claim['text'] === $payment) {
+                        if (str_contains($claim['text'], 'integrale')) {
+                            $probability = .01;
+                            $rejected[] = $claim['text'];
+                        }
+                    }
+                    if (str_starts_with($key, 'relevance_')) {
+                        $index = (int) substr($key, strlen('relevance_'));
+                        $claim = data_get($request->data(), 'state.candidates.'.$index);
+                        if ($claim['text'] === $payment) {
                             $probability = .01;
                             $rejected[] = $claim['text'];
                         }
@@ -608,7 +616,7 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertStringNotContainsString('rimborso', json_encode($finalPrompt));
         $previews = $conversation->messages()->where('metadata->session_interim', true)->orderBy('id')->get();
         $this->assertSame($facts, $previews->flatMap(fn ($message) => array_column($message->metadata['grounding']['claims'], 'text'))->all());
-        $this->assertSame(implode("\n\n", $facts).($unsupportedAnswer ? "\n\nNon ho potuto verificare una risposta completa a tutti i punti della domanda." : ''), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
+        $this->assertSame(implode("\n\n", $facts), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
         if ($missedFact) $this->assertTrue($revisited);
         if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
         $this->assertCount(2, data_get($run->result_json, 'response.citations'));
@@ -618,11 +626,11 @@ final class AgentMessageControllerTest extends TestCase
 
     public static function progressiveApiRecordModes(): array
     {
-        return ['semantic facts' => [false, false], 'literal status and total plus additional details' => [true, false], 'only literal business fields requested' => [true, true], 'raw declared API fields requested' => [true, true, true], 'invalid interpretation with explicit values' => [true, false, false, true], 'qualified record fields' => [true, true, false, false, true], 'order and return comparison with missing return' => [true, true, false, false, true, true], 'missing explicit documentary source cannot mark completion' => [true, true, false, false, false, false, true]];
+        return ['semantic facts' => [false, false], 'literal status and total plus additional details' => [true, false], 'only literal business fields requested' => [true, true], 'raw declared API fields requested' => [true, true, true], 'invalid interpretation with explicit values' => [true, false, false, true], 'qualified record fields' => [true, true, false, false, true], 'order and return comparison with missing return' => [true, true, false, false, true, true], 'missing explicit documentary source cannot mark completion' => [true, true, false, false, false, false, true], 'explicit stock request projects zero directly from linked inventory' => [false, false, false, false, false, false, false, true], 'explicit item request projects the exact order lines' => [false, false, false, false, false, false, false, false, true]];
     }
 
     #[DataProvider('progressiveApiRecordModes')]
-    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(bool $literalFields, bool $literalOnly, bool $rawFields = false, bool $interpretationFailed = false, bool $qualifiedFields = false, bool $comparison = false, bool $missingDocuments = false): void
+    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(bool $literalFields, bool $literalOnly, bool $rawFields = false, bool $interpretationFailed = false, bool $qualifiedFields = false, bool $comparison = false, bool $missingDocuments = false, bool $stockLiteral = false, bool $itemLiteral = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => false, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -637,10 +645,11 @@ final class AgentMessageControllerTest extends TestCase
         elseif ($literalFields) $question .= ' Riporta anche stato attuale e totale nella valuta originale.';
         if ($comparison) $question = 'Confronta stato e totale dell’ordine U999999 con il totale del reso RU123456, nella valuta originale.';
         if ($missingDocuments) $question .= ' Incrocia l’email «Rapporto resi»: perché il cliente chiede il reso?';
+        if ($itemLiteral) $question .= ' Cosa aveva acquistato?';
         $literalFact = 'U999999 · Stato SPEDITO · Totale 245 USD';
         $barcode = 8057807017696;
-        $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', 'L’articolo SKU1 è stato ordinato in quantità 1.'];
-        $stockFact = 'Per SKU1 la giacenza nel magazzino 1 è 0.';
+        $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', $itemLiteral ? 'Nell’ordine U999999: Codice SKU1, Sneaker bianca, variante 40, quantità 1.' : 'L’articolo SKU1 è stato ordinato in quantità 1.'];
+        $stockFact = $stockLiteral ? 'SKU1 (Barcode '.$barcode.'): giacenza nel magazzino 1 = 0.' : 'Per SKU1 la giacenza nel magazzino 1 è 0.';
         $connector = \Padosoft\AskMyDocsConnectorApi\Models\ApiConnector::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'name' => 'Gescat QA', 'is_active' => true]);
         foreach ([['gescat_cerca_ordini', 'orders', 'order', 'ord_codiceweb', ['ord_codiceweb']],
             ['get_giacenze_by_barcode', 'stock', 'articolo', 'barcode', []]] as [$name, $endpoint, $path, $parameter, $identities]) {
@@ -658,6 +667,9 @@ final class AgentMessageControllerTest extends TestCase
                     'articoli' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
                         'articolo' => ['type' => 'array', 'x-field' => 'items', 'items' => ['type' => 'object', 'properties' => [
                             'art_pcode' => ['type' => 'string', 'x-field' => 'reference'],
+                            'DescArticolo' => ['type' => 'string', 'x-field' => 'description'],
+                            'variante' => ['type' => 'integer', 'x-field' => 'variant'],
+                            'art_qta' => ['type' => 'integer', 'x-field' => 'quantity'],
                         ]]],
                     ]]],
                 ]]]]]])->save();
@@ -666,7 +678,7 @@ final class AgentMessageControllerTest extends TestCase
         }
         $order = ['ord_codiceweb' => 'U999999', 'cliente' => 'Cliente Demo', 'indirizzo' => 'Via Prova 1',
             'stato_ordine' => 'SPEDITO', 'ord_totale_finale' => 245, 'valute_codice' => 'USD',
-            'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'EAN13' => $barcode, 'IDArtCod' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
+            'articoli' => [['articolo' => [['art_pcode' => 'SKU1', 'art_qta' => 1, 'DescArticolo' => 'Sneaker bianca', 'variante' => 40, 'EAN13' => $barcode, 'IDArtCod' => $barcode]]]], 'unrelated' => 'Do not repeat this metadata'];
         $stock = ['IDArtCod' => $barcode, 'giacenza' => 0, 'IDMagazzino' => 1];
         $unrelated = 'Pagamenti rifiutati e procedure di reso.';
         $document = KnowledgeDocument::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'source_type' => 'markdown',
@@ -704,7 +716,7 @@ final class AgentMessageControllerTest extends TestCase
         $finalPrompt = null;
         $interimBeforeFinal = 0;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($barcode, $orderFacts, $stockFact, $literalFields, $literalOnly, $literalFact, $conversation, $interpretationFailed, $comparison, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($barcode, $orderFacts, $stockFact, $literalFields, $literalOnly, $literalFact, $conversation, $interpretationFailed, $comparison, $stockLiteral, $itemLiteral, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 if (count($input['completed_actions']) > 0 && ! $interpretationFailed) {
@@ -737,10 +749,12 @@ final class AgentMessageControllerTest extends TestCase
                             $this->assertGreaterThan(0, $conversation->messages()->where('metadata->session_interim', true)->count());
                         }
                         $findings[] = ['source' => $source['id'], 'text' => $orderFacts[0], 'fields' => ['cliente', 'indirizzo']];
+                        if ($itemLiteral) $this->assertContains($orderFacts[1], $input['already_verified']);
                         $findings[] = ['source' => $source['id'], 'text' => $orderFacts[1], 'fields' => ['articoli.0.articolo.0.art_pcode', 'articoli.0.articolo.0.art_qta']];
                     } else {
                         $this->assertContains('U999999', $source['linked_identifiers']);
                         $this->assertContains('SKU1', $source['linked_identifiers']);
+                        if ($stockLiteral) $this->assertContains($stockFact, $input['already_verified']);
                         $findings[] = ['source' => $source['id'], 'text' => $stockFact, 'fields' => ['IDArtCod', 'giacenza', 'IDMagazzino']];
                         $findings[] = ['source' => $source['id'], 'text' => 'La giacenza è 1.', 'fields' => ['giacenza']];
                     }
@@ -759,7 +773,7 @@ final class AgentMessageControllerTest extends TestCase
         $run->update(['result_json' => ['question_understanding' => $interpretationFailed
             ? ['available' => false, 'intent' => $question, 'failure_reason' => 'invalid_json']
             : ['available' => true, 'language' => 'it', 'intent' => $question,
-            'action' => 'research', 'requires_research' => true, 'focus' => ['identifiers' => $comparison ? ['U999999', 'RU123456'] : ['U999999'], 'fields' => $literalOnly ? ($rawFields ? ['stato_ordine', 'ord_totale_finale', 'valute_codice'] : ($qualifiedFields ? ['stato dell’ordine', 'orderTotal', 'order_currency', ...$comparison ? ['returnTotal'] : []] : ['status', 'total', 'currency'])) : ($literalFields ? ['status', 'total', 'currency', 'items', 'customer'] : [])],
+            'action' => 'research', 'requires_research' => true, 'focus' => ['identifiers' => $comparison ? ['U999999', 'RU123456'] : ['U999999'], 'fields' => $literalOnly ? ($rawFields ? ['stato_ordine', 'ord_totale_finale', 'valute_codice'] : ($qualifiedFields ? ['stato dell’ordine', 'orderTotal', 'order_currency', ...$comparison ? ['returnTotal'] : []] : ['status', 'total', 'currency'])) : ($literalFields ? ['status', 'total', 'currency', 'items', 'customer'] : ($stockLiteral ? ['customer', 'shipping_address', 'stock_availability'] : []))],
             ...$literalFields && ! $literalOnly ? ['subquestions' => [
                 ['identifiers' => ['U999999'], 'fields' => ['items', 'customer'], 'deliverable' => ['kind' => 'summary', 'quantity' => null, 'freshness' => 'source_context']],
                 ['identifiers' => ['U999999'], 'fields' => ['status', 'total', 'currency'], 'deliverable' => ['kind' => 'answer', 'quantity' => null, 'freshness' => 'current']],
@@ -770,7 +784,7 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame($comparison || $missingDocuments ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
         if ($missingDocuments) $this->assertFalse(data_get($run->result_json, 'response.grounding.coverage_validation.sufficient'));
         $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
-        $this->assertSame($literalOnly ? 1 : ($literalFields ? 3 : 2), $interimBeforeFinal);
+        $this->assertSame($literalOnly ? 1 : ($literalFields || $itemLiteral ? 3 : 2), $interimBeforeFinal);
         if ($literalOnly) {
             $this->assertStringContainsString($literalFact, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
             $this->assertCount(1, data_get($run->result_json, 'response.tool_sources'));
@@ -788,15 +802,20 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertSame([], data_get($run->result_json, 'response.citations'));
         $this->assertCount(2, data_get($run->result_json, 'response.tool_sources'));
         $claims = data_get($run->result_json, 'response.grounding.claims');
-        $this->assertSame([...($literalFields ? [$literalFact] : []), ...$orderFacts, $stockFact], array_column($claims, 'text'));
+        $this->assertSame([...($literalFields ? [$literalFact] : []), ...($itemLiteral ? array_reverse($orderFacts) : $orderFacts), $stockFact], array_column($claims, 'text'));
         if ($literalFields) {
             $this->assertSame('literal_record_fields', $claims[0]['verification']);
             $this->assertSame(245, $claims[0]['record_fields']['ord_totale_finale']);
             $this->assertSame('USD', $claims[0]['record_fields']['valute_codice']);
         }
         $this->assertSame('U999999', $claims[$literalFields ? 1 : 0]['record_fields']['ord_codiceweb']);
+        if ($itemLiteral) {
+            $this->assertSame('literal_record_fields', $claims[0]['verification']);
+            $this->assertSame('Sneaker bianca', $claims[0]['record_fields']['articoli.0.articolo.0.DescArticolo']);
+        }
         $stockClaim = $claims[array_key_last($claims)];
         $this->assertSame(0, $stockClaim['record_fields']['giacenza']);
+        if ($stockLiteral) $this->assertSame('literal_record_fields', $stockClaim['verification']);
         $this->assertCount(1, $stockClaim['lineage']);
         $this->assertCount(1, $run->toolExecutions()->where('tool_name', 'get_giacenze_by_barcode')->sole()->result_meta_json['argument_bindings']);
     }
