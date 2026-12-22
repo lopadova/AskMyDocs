@@ -7,6 +7,13 @@ namespace App\Agent\Grounding;
 /** Recognize exact correspondence links and the documented GESCAT credit-note report layout. */
 final class GescatDocumentFacts
 {
+    /** Decode presentation entities while retaining the original field in the bound evidence. */
+    public static function displayReason(string $reason): string
+    {
+        $display = html_entity_decode(html_entity_decode($reason, ENT_QUOTES | ENT_HTML5, 'UTF-8'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return preg_match('/[<>\r\n|]/u', $display) ? $reason : $display;
+    }
+
     /** A single receipt header and the exact order line establish their association. */
     public function receiptOrderLink(string $question, string $content): ?array
     {
@@ -50,6 +57,7 @@ final class GescatDocumentFacts
         if (preg_match_all($pattern, $content, $matches, PREG_SET_ORDER) !== 1) return null;
         [$quote, $cause, $creditNote, $refund, $originalAmount, $euroAmount, $received] = $matches[0];
         if (mb_strlen($quote) > 700) return null;
+        $cause = self::displayReason($cause);
         $text = "Nel report il reso {$return} dell’ordine {$order} riporta causale «{$cause}», nota di credito {$creditNote}, rimborso indicato {$refund}, totale NC {$originalAmount}, totale NC in euro {$euroAmount}, articoli rientrati {$received}.";
 
         return ['text' => $text, 'quote' => $quote];

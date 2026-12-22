@@ -21,6 +21,13 @@ final class GescatDocumentFactsTest extends TestCase
         $this->assertNull($facts->find($question, 'Report', $row));
     }
 
+    public function test_return_reason_decodes_presentation_entities_without_rendering_markup(): void
+    {
+        $this->assertSame('Prestazioni o qualità non soddisfacenti',
+            GescatDocumentFacts::displayReason('Prestazioni o qualit&amp;agrave; non soddisfacenti'));
+        $this->assertSame('&lt;tag&gt;', GescatDocumentFacts::displayReason('&lt;tag&gt;'));
+    }
+
     public function test_payment_receipt_order_link_requires_one_matching_receipt_header(): void
     {
         $facts = new GescatDocumentFacts;

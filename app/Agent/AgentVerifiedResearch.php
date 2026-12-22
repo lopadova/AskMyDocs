@@ -138,7 +138,7 @@ final readonly class AgentVerifiedResearch
                     if ($role === 'currency' && (! $validCurrency || isset($fields[$field]))) continue;
                     if ($role === 'total' && (! is_numeric($value) || ! is_finite((float) $value))) continue;
                     $fields[$field] = $value;
-                    $display = (string) $value;
+                    $display = $role === 'reason' ? GescatDocumentFacts::displayReason((string) $value) : (string) $value;
                     if ($role === 'total' && $validCurrency) {
                         $fields[$currency] = $record[$currency];
                         $display .= ' '.$record[$currency];
