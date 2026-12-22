@@ -51,6 +51,15 @@ describe('MessageBubble', () => {
         expect(container.querySelector('.chat-message-footer')).not.toBeInTheDocument();
     });
 
+    it('shows a subtle final synthesis status for verified fallback replies', () => {
+        const message: Message = { id: 129, role: 'assistant', content: 'L’ordine è spedito.',
+            metadata: { grounding: { status: 'grounded', route: 'verified_research', reason: 'verified_findings_fallback' } },
+            rating: null, created_at: '2026-09-30T09:00:00+00:00' };
+        renderWithClient(<MessageBubble conversationId={8} message={message} />);
+        expect(screen.getByTestId('chat-message-129-body')).toHaveTextContent(message.content);
+        expect(screen.getByText('Verified findings · final synthesis incomplete')).toBeInTheDocument();
+    });
+
     it('uses the same answer typography for persisted and streaming replies', () => {
         const content = '## Spedizione\n\nIl codice è `RL-TRACK-9355`.\n\n## Cliente\n\nVeronica Longo.';
         const message: Message = { id: 125, role: 'assistant', content, metadata: null, rating: null, created_at: '2026-09-30T09:00:00+00:00' };

@@ -370,6 +370,9 @@ export function MessageBubble({
                             )}
                         </div>
                         <div className="chat-message-metadata">
+                            {meta.grounding?.route === 'verified_research' && meta.grounding.reason === 'verified_findings_fallback' && (
+                                <span className="chat-message-meta">{t('Verified findings · final synthesis incomplete')}</span>
+                            )}
                             {/*
                               * T3.6 — confidence badge to the right of
                               * the action row. Renders nothing on legacy

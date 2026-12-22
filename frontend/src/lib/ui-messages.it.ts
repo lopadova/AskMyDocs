@@ -178,6 +178,7 @@ export const IT_MESSAGES: Record<string, string> = {
     'Research update · verified': 'Aggiornamento ricerca · verificato',
     'Verified information · research continues': 'Informazioni verificate · approfondimento in corso',
     'Verified findings from the research': 'Informazioni verificate durante la ricerca',
+    'Verified findings · final synthesis incomplete': 'Riscontri verificati · sintesi non completata',
     'Research update': 'Aggiornamento ricerca',
     'Retrieved information': 'Informazioni recuperate',
     'Sources': 'Fonti',
