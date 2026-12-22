@@ -120,11 +120,17 @@ final readonly class AgentVerifiedResearch
                     if (count($references) === 1 && count($requested) < 2) continue;
                 }
                 if ($reference === null || $requested === []) continue;
+                // A return comparison may explicitly ask for the historical reason.
+                // When the current record also declares it, preserve it as a distinct verified field.
+                if (isset($aliases['reason']) && in_array('return', $this->recordScope($bound['path']), true)
+                    && preg_match('/\b(?:causale|motivo|reason|cause)\b/iu', $this->question($run))) {
+                    $requested[] = 'reason';
+                }
                 $fields = [$reference => $record[$reference]];
                 $parts = [EvidenceProjector::isProductBarcodeField($reference) ? 'Barcode '.$record[$reference] : (string) $record[$reference]];
                 $currency = $aliases['currency'] ?? '';
                 $validCurrency = is_string($record[$currency] ?? null) && preg_match('/^[A-Z]{3}$/D', $record[$currency]);
-                foreach (array_intersect(['status', 'date', 'total', 'currency'], $requested) as $role) {
+                foreach (array_intersect(['status', 'date', 'total', 'currency', 'reason'], $requested) as $role) {
                     $field = $aliases[$role] ?? null;
                     if (! is_string($field) || ! isset($record[$field]) || ! is_scalar($record[$field])) continue;
                     $value = $record[$field];
@@ -137,7 +143,9 @@ final readonly class AgentVerifiedResearch
                         $fields[$currency] = $record[$currency];
                         $display .= ' '.$record[$currency];
                     }
-                    $parts[] = __('kb.record_fields.'.$role, [], \App\Support\SupportedLocale::catalog($context->locale)).' '.$display;
+                    $label = $role === 'reason' ? (str_starts_with($locale, 'it') ? 'Causale' : 'Reason')
+                        : __('kb.record_fields.'.$role, [], \App\Support\SupportedLocale::catalog($context->locale));
+                    $parts[] = $label.' '.$display;
                 }
                 if (count($parts) === 1) continue;
                 $content = $this->masker->maskForDisplay(implode(' · ', $parts), $context->locale);
