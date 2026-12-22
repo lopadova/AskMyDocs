@@ -1,0 +1,33 @@
+<?php
+
+namespace Tests\Unit\Agent;
+
+use App\Agent\Grounding\GescatDocumentFacts;
+use PHPUnit\Framework\TestCase;
+
+final class GescatDocumentFactsTest extends TestCase
+{
+    public function test_exact_report_row_preserves_credit_note_and_amount_columns(): void
+    {
+        $header = 'Pcode Causale Ordine Data ordine Nome cliente Pagamento Nota credito Rimborso Totale NC Totale NC euro Rientrati Tot. Reso Id NC prog Art Id Barcode';
+        $row = 'RU123 Altro U456 02/10/2026 Example Customer Stripe - Fastcheckout 74756/UC SI € 185,00 € 190,00 1 123 74756/UC';
+        $other = 'RU124 Scelta taglia errata U457 03/10/2026 Example Other Stripe 74757/UC NO € 300,00 € 300,00 0 124';
+        $question = 'Incrocia l’email Resi giornalieri confermati per RU123, ordine U456. Indica causale, nota di credito, importo e rimborso.';
+        $facts = new GescatDocumentFacts;
+        $finding = $facts->find($question, 'Report', "$header $other $row");
+        $this->assertStringContainsString('nota di credito 74756/UC, rimborso indicato SI, totale NC € 185,00, totale NC in euro € 190,00', $finding['text']);
+        $this->assertStringNotContainsString('Example', $finding['text']);
+        $this->assertNull($facts->find(str_replace('U456', 'U457', $question), 'Report', "$header $row $other"));
+        $this->assertNull($facts->find($question, 'Report', $row));
+    }
+
+    public function test_exact_administrative_link_attests_reference_only(): void
+    {
+        $facts = new GescatDocumentFacts;
+        $link = '[Ordine: U456](https://example.test/admin/documenti_testa/edit/9001)';
+        $finding = $facts->find('Cosa attesta l’email ORDINE CANADA per U456?', 'ORDINE CANADA', $link);
+        $this->assertSame($link, $finding['quote']);
+        $this->assertStringContainsString('U456 (ID 9001)', $finding['text']);
+        $this->assertNull($facts->find('Cosa attesta l’email ORDINE CANADA per U457?', 'ORDINE CANADA', $link));
+    }
+}
