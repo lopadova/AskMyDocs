@@ -481,11 +481,12 @@ final class AgentMessageControllerTest extends TestCase
             'six candidates retain paired verification within the decision limit' => [false, false, true, false, false, false, false, false, true],
             'partially accepted review repairs a rejected citation from the same source' => [false, false, true, true, false, true, false, false, false, true],
             'a rejected translation retains only its independently relevant literal excerpt' => [false, false, true, true, false, true, false, false, false, false, true],
+            'a rejected translation retains a shorter repaired excerpt from long correspondence' => [false, false, true, true, false, true, false, false, false, false, true, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false, bool $longLiteralDocument = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -501,7 +502,9 @@ final class AgentMessageControllerTest extends TestCase
                 : ($caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?'));
         $facts = $reportedCurrent ? ['Il cliente segnala che il codice non viene riconosciuto.', 'Il cliente chiede una nuova etichetta.']
             : ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.', 'Dopo la richiesta di reso le istruzioni arrivano via email.'];
-        $secondSource = $literalDocument ? 'Bitte senden Sie mir ein neues Retourenlabel.' : $facts[1];
+        $literalExcerpt = 'Bitte senden Sie mir ein neues Retourenlabel.';
+        $secondSource = $literalDocument ? $literalExcerpt : $facts[1];
+        if ($longLiteralDocument) $secondSource = str_repeat('Dies ist ein vorheriger Absatz ohne relevante Angaben. ', 8)."\n".$literalExcerpt;
         $payment = 'PayPal è disponibile in caso di pagamento rifiutato.';
         $otherCase = 'Il cliente di un altro reso ha già consegnato il pacco.';
         $sources = [];
@@ -522,7 +525,7 @@ final class AgentMessageControllerTest extends TestCase
         $this->app->instance(ChatRetrievalService::class, $search);
         $rejected = [];
         Http::preventStrayRequests();
-        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $secondSource) {
+        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $literalExcerpt) {
             $answers = [];
             foreach ($request['questions'] as $key => $criterion) {
                 if ($criterion['type'] === 'noul') {
@@ -544,7 +547,7 @@ final class AgentMessageControllerTest extends TestCase
                         }
                     }
                     if (str_starts_with($key, 'excerpt_') && $literalDocument) {
-                        $this->assertSame($secondSource, data_get($request->data(), 'state.excerpts.0.quote'));
+                        $this->assertSame($literalExcerpt, data_get($request->data(), 'state.excerpts.0.quote'));
                         $this->assertNull(data_get($request->data(), 'state.candidates'));
                     }
                     $answers[$key] = ['type' => 'noul', 'noul' => $probability];
@@ -560,7 +563,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, $literalExcerpt, $longLiteralDocument, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -582,6 +585,9 @@ final class AgentMessageControllerTest extends TestCase
                             $repairs[] = ['id' => $draft['id'], 'text' => $facts[1], 'quote' => 'Invented quote outside the source.'];
                             $repairs[] = ['id' => $draft['id'], 'text' => $facts[1], 'quote' => $facts[1]];
                         }
+                        if ($longLiteralDocument && $draft['text'] === $facts[1]) {
+                            $repairs[] = ['id' => $draft['id'], 'text' => $facts[1], 'quote' => $literalExcerpt];
+                        }
                         if ($repairDocument) {
                             foreach ($facts as $fact) {
                                 if (str_contains($draft['quote'], $fact)) $repairs[] = ['id' => $draft['id'], 'text' => $fact];
@@ -597,7 +603,7 @@ final class AgentMessageControllerTest extends TestCase
                     if ($caseSpecific) $this->assertStringNotContainsString($otherCase, $source['content']);
                     foreach ([$facts[0], $facts[1], $payment] as $fact) {
                         if ($missedFact && $fact === $facts[1] && ! $secondRead) continue;
-                        if ($literalDocument && $fact === $facts[1] && str_contains($source['content'], $secondSource)) {
+                        if ($literalDocument && $fact === $facts[1] && str_contains($source['content'], $literalExcerpt)) {
                             $findings[] = ['source' => $source['id'], 'text' => $fact, 'quote' => $secondSource];
                             continue;
                         }
@@ -649,13 +655,14 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertStringNotContainsString('PayPal', json_encode($finalPrompt));
         $this->assertStringNotContainsString('rimborso', json_encode($finalPrompt));
         $previews = $conversation->messages()->where('metadata->session_interim', true)->orderBy('id')->get();
-        $expectedPreviews = $literalDocument ? [$facts[0], '«'.$secondSource.'»'] : $facts;
+        $expectedPreviews = $literalDocument ? [$facts[0], '«'.$literalExcerpt.'»'] : $facts;
         $this->assertSame($expectedPreviews, $previews->flatMap(fn ($message) => array_column($message->metadata['grounding']['claims'], 'text'))->all());
         $this->assertSame(implode("\n\n", $facts), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
         if ($missedFact) $this->assertTrue($revisited);
         if ($literalDocument) {
-            $this->assertStringContainsString($secondSource, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
-            Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0']));
+            $this->assertStringContainsString($literalExcerpt, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
+            $this->assertStringNotContainsString('vorheriger Absatz', json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
+            Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0'], $request['questions']['safe_0']));
         }
         if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
         if ($maxFindings) {
