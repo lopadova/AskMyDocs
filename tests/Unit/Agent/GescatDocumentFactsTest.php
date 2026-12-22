@@ -21,6 +21,18 @@ final class GescatDocumentFactsTest extends TestCase
         $this->assertNull($facts->find($question, 'Report', $row));
     }
 
+    public function test_payment_receipt_order_link_requires_one_matching_receipt_header(): void
+    {
+        $facts = new GescatDocumentFacts;
+        $source = 'Receipt from Merchant \[#1234-5678\] Amount paid €210.00 Date paid yesterday'.str_repeat(' ', 800).'Ord U456 €210.00';
+        $question = 'Come si collega la ricevuta 1234-5678 a U456?';
+        $finding = $facts->receiptOrderLink($question, $source);
+        $this->assertSame('Ord U456', $finding['quote']);
+        $this->assertStringContainsString('1234-5678', $finding['text']);
+        $this->assertNull($facts->receiptOrderLink($question, $source.' Receipt from Merchant [#9999-9999]'));
+        $this->assertNull($facts->receiptOrderLink(str_replace('U456', 'U457', $question), $source));
+    }
+
     public function test_exact_administrative_link_attests_reference_only(): void
     {
         $facts = new GescatDocumentFacts;

@@ -7,6 +7,22 @@ namespace App\Agent\Grounding;
 /** Recognize exact correspondence links and the documented GESCAT credit-note report layout. */
 final class GescatDocumentFacts
 {
+    /** A single receipt header and the exact order line establish their association. */
+    public function receiptOrderLink(string $question, string $content): ?array
+    {
+        if (! preg_match('/\b(?:ricevuta|receipt)\b/iu', $question)) return null;
+        preg_match_all('/\b[0-9]{4}-[0-9]{4}\b/u', $question, $numbers);
+        preg_match_all('/\bU[0-9]+\b/u', $question, $orders);
+        $numbers = array_values(array_unique($numbers[0]));
+        $orders = array_values(array_unique($orders[0]));
+        if (count($numbers) !== 1 || count($orders) !== 1) return null;
+        preg_match_all('/Receipt from[^\r\n]{1,180}?#([0-9]{4}-[0-9]{4})/iu', $content, $headers);
+        if (array_values(array_unique($headers[1])) !== $numbers) return null;
+        if (preg_match_all('/(?<![\pL\pN])Ord\s+'.preg_quote($orders[0], '/').'(?=\s|$)/u', $content, $matches) !== 1) return null;
+
+        return ['text' => "La ricevuta {$numbers[0]} riporta il riferimento dell’ordine {$orders[0]}.", 'quote' => $matches[0][0]];
+    }
+
     public function find(string $question, string $title, string $content): ?array
     {
         preg_match_all('/\bRU[0-9]+\b/u', $question, $returns);
