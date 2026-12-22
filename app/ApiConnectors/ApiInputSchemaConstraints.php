@@ -8,7 +8,7 @@ namespace App\ApiConnectors;
 final class ApiInputSchemaConstraints
 {
     private const KEYS = ['enum', 'const', 'pattern', 'format', 'minLength', 'maxLength',
-        'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'default', 'x-require-observed-identifier'];
+        'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'default', 'x-require-observed-identifier', 'x-observed-identifier-prefix'];
 
     public function preserve(array $inferred, ?array $previous, ?array $definition = null): array
     {

@@ -85,7 +85,7 @@ final readonly class AgentPlanArgumentConstraints
         }
         $this->requireTargetFilter($tool, $arguments, $targets);
         foreach ($tool->inputSchema['properties'] ?? [] as $field => $definition) {
-            if (! is_array($definition) || ! is_string($definition['pattern'] ?? null)
+            if (! is_array($definition)
                 || ! array_key_exists($field, $arguments)) {
                 continue;
             }
@@ -93,6 +93,17 @@ final readonly class AgentPlanArgumentConstraints
             if ($allowReferences && is_array($value) && isset($value['$from'], $value['path']) && count($value) === 2) {
                 continue; // The same constraint is checked again after reference resolution.
             }
+            $prefix = $definition['x-observed-identifier-prefix'] ?? null;
+            if (($definition['type'] ?? null) === 'integer' && ($definition['x-require-observed-identifier'] ?? false) === true) {
+                $prefix = is_string($prefix) ? $prefix : '';
+                $validId = (is_int($value) || is_string($value)) && preg_match('/^[1-9][0-9]*$/D', (string) $value) === 1;
+                if (! $validId || ! AgentIdentifierSources::contains($prefix.$value, $identifierSources)) {
+                    throw new AgentPlanValidationException('input_pattern_mismatch',
+                        "Argument [{$field}] for [{$tool->name}] must be a positive numeric ID from an exact observed {$prefix} identifier. Do not use a different entity identifier.");
+                }
+                continue;
+            }
+            if (! is_string($definition['pattern'] ?? null)) continue;
             try {
                 $valid = $this->schema->validate($value, (object) ['type' => 'string', 'pattern' => $definition['pattern']])->isValid();
             } catch (\Throwable $exception) {

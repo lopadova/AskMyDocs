@@ -56,6 +56,24 @@ class AgentPlanArgumentConstraintsTest extends TestCase
         $this->assertSame(['reference' => 'ORDER-42'], $safe->actions[0]->arguments);
     }
 
+    public function test_numeric_return_lookup_requires_an_observed_return_reference(): void
+    {
+        $tool = new AgentToolDefinition('returns', 'Returns', 'Read return', 'api',
+            ['type' => 'object', 'properties' => ['id' => ['type' => 'integer', 'x-require-observed-identifier' => true,
+                'x-observed-identifier-prefix' => 'RU']]], true, true, 1, 1, 1);
+        $guard = new AgentPlanArgumentConstraints;
+        $guard->validateArguments($tool, ['id' => 42], identifierSources: ['Return RU42']);
+        $guard->validateArguments($tool, ['id' => ['$from' => 'parent', 'path' => 'id']], allowReferences: true);
+        foreach ([['id' => 43], ['id' => 0], ['id' => '042']] as $arguments) {
+            try {
+                $guard->validateArguments($tool, $arguments, identifierSources: ['RU42', 'U43']);
+                $this->fail('Accepted an unrelated return identifier');
+            } catch (AgentPlanValidationException $exception) {
+                $this->assertSame('input_pattern_mismatch', $exception->validationCode);
+            }
+        }
+    }
+
     private function tool(string $kind = 'api'): AgentToolDefinition
     {
         return new AgentToolDefinition(name: 'orders', displayName: 'Orders', description: 'Read orders', kind: $kind,

@@ -69,7 +69,12 @@ final class ToolResultLineage
             // Legacy evidence can contain a redacted barcode. The binding is
             // captured before masking, and must still match the exact returned ID.
             $matchesArgument = $identifier === $this->identifier($argument) || ($barcode && $argument === '[CARD]');
-            if ($entry === null || $identifier === null || ! in_array($identifier, $identities, true)
+            // A declared exact, required filter can scope child rows such as shipments
+            // whose payload omits the parent ID. The parent record must attest that ID.
+            $filteredByParent = $entry !== null && $identifier !== null
+                && ($source['presentation']['record_filter_argument'] ?? null) === $binding['argument_path']
+                && in_array($identifier, EvidenceProjector::identities($entry['record'], $parent['presentation']['identity_fields'] ?? []), true);
+            if ($entry === null || $identifier === null || (! in_array($identifier, $identities, true) && ! $filteredByParent)
                 || ! $matchesArgument || ! hash_equals(hash('sha256', $identifier), (string) ($binding['value_hash'] ?? ''))) continue;
             $relative = $entry['path'] === '$' ? $binding['source_path'] : substr($binding['source_path'], strlen($entry['path']) + 1);
             $values = $this->pathValues($entry['record'], $relative);
