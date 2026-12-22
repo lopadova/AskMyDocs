@@ -485,7 +485,8 @@ final readonly class AgentLoop
                 $issuedAction = true;
                 $execution = $this->startExecution($run, $action, $tool, $resolved, $budget, $plan);
                 $execution->forceFill(['result_meta_json' => ['argument_bindings' => app(\App\Agent\Evidence\ToolResultLineage::class)
-                    ->capture($action->arguments, $resolved, $completed, $evidence->jsonSerialize())]])->save();
+                    ->capture($action->arguments, $resolved, $completed, $evidence->jsonSerialize(),
+                        \App\Agent\Evidence\ToolResultLineage::exactFilterContract($tool))]])->save();
                 $started = microtime(true);
                 $toolSpan = $this->diagnostics->begin($run, 'tool.execute', [
                     'tool_kind' => $tool->kind,

@@ -23,6 +23,15 @@ class AgentSourceLimitationsTest extends TestCase
         $this->assertSame(42, $notes[0]['tool_execution_id']);
     }
 
+    public function test_tracking_metadata_cannot_establish_delivery(): void
+    {
+        $tool = $this->tool();
+        $tool['presentation']['evidence_limitations'] = [AgentSourceLimitations::TRACKING_NOT_DELIVERY];
+        $notes = (new AgentSourceLimitations)->forClaims([$tool], [['tool_execution_id' => 42, 'evidence_hash' => 'current']], 'it');
+        $this->assertCount(1, $notes);
+        $this->assertStringContainsString('serve lo stato effettivo del vettore', $notes[0]['text']);
+    }
+
     public function test_unused_or_mismatched_sources_cannot_add_a_limit(): void
     {
         $service = new AgentSourceLimitations;

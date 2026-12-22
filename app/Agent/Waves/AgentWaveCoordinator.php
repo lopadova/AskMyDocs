@@ -291,7 +291,8 @@ final class AgentWaveCoordinator
                 }
                 $ready[$action->id] = ['action' => $action, 'tool' => $tool, 'arguments' => $arguments, 'dependency_depth' => $depth,
                     'argument_bindings' => app(\App\Agent\Evidence\ToolResultLineage::class)->capture(
-                        $action->arguments, $arguments, $completed, $evidence->jsonSerialize())];
+                        $action->arguments, $arguments, $completed, $evidence->jsonSerialize(),
+                        \App\Agent\Evidence\ToolResultLineage::exactFilterContract($tool))];
             }
             foreach ($plan->rejectedActions as $action) {
                 $this->skipped($run, $action, $tools[$action->tool], $plan->rejectionCode($action), $completed);

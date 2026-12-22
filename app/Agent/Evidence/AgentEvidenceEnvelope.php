@@ -198,15 +198,10 @@ final class AgentEvidenceEnvelope implements JsonSerializable
         $limits = array_values(array_unique(array_filter(is_array($limits) ? $limits : [],
             \App\Agent\AgentSourceLimitations::supports(...))));
         $collections = DeclaredRecordCollections::describe($recordProperties);
-        $filter = $capability?->outputSchema['x-record-filter-argument'] ?? null;
-        $filterInput = is_string($filter) ? ($tool->inputSchema['properties'][$filter] ?? []) : [];
-        $exactFilter = $tool->kind === 'api' && $tool->readOnly && $tool->idempotent
-            && is_string($filter) && in_array($filter, $tool->inputSchema['required'] ?? [], true)
-            && ($filterInput['x-require-observed-identifier'] ?? false) === true;
         return ['collection_path' => $path, 'operation' => $operation,
             'identity_fields' => $capability?->identityFields ?? [], 'field_aliases' => $aliases,
             ...($collections === [] ? [] : ['record_collections' => $collections]),
-            ...($exactFilter ? ['record_filter_argument' => $filter] : []),
+            ...ToolResultLineage::exactFilterContract($tool),
             ...($limits === [] ? [] : ['evidence_limitations' => $limits])];
     }
 

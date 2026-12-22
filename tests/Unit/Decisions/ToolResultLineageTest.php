@@ -121,6 +121,7 @@ final class ToolResultLineageTest extends TestCase
         $child = $this->observation(12, ['rows' => [['carrier' => 'Carrier', 'tracking' => 'TRACK-99']]], []);
         $child['arguments'] = ['document_id' => 42];
         $child['presentation']['record_filter_argument'] = 'document_id';
+        $child['presentation']['record_filter_parent_field'] = 'id';
         $child['argument_bindings'] = (new ToolResultLineage)->capture(
             ['document_id' => ['$from' => 'order', 'path' => 'rows.0.id']], $child['arguments'],
             [['id' => 'order', 'execution_id' => 11, 'status' => 'completed']], ['api_tools' => [$parent]]);
@@ -129,6 +130,14 @@ final class ToolResultLineageTest extends TestCase
         $bound = $projector->bind(['api_tools' => [$parent, $child]], $claim, ['ORDER-42'], 'tenant-a', 'project-a');
         $this->assertSame('TRACK-99', $bound['record']['tracking']);
         $this->assertSame(11, $bound['dependency_context'][0]['execution_id']);
+        $filter = ['record_filter_argument' => 'document_id', 'record_filter_parent_field' => 'id'];
+        $child['argument_bindings'] = (new ToolResultLineage)->capture($child['arguments'], $child['arguments'],
+            [['id' => 'order', 'execution_id' => 11, 'status' => 'completed']], ['api_tools' => [$parent]], $filter);
+        $bound = $projector->bind(['api_tools' => [$parent, $child]], $claim, ['ORDER-42'], 'tenant-a', 'project-a');
+        $this->assertSame('TRACK-99', $bound['record']['tracking']);
+        $child['presentation']['record_filter_parent_field'] = 'other_id';
+        $this->assertSame('entity_mismatch', $projector->bind(['api_tools' => [$parent, $child]], $claim,
+            ['ORDER-42'], 'tenant-a', 'project-a')['reason']);
         unset($child['presentation']['record_filter_argument']);
         $this->assertSame('entity_mismatch', $projector->bind(['api_tools' => [$parent, $child]], $claim,
             ['ORDER-42'], 'tenant-a', 'project-a')['reason']);

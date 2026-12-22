@@ -8,10 +8,11 @@ namespace App\Agent;
 final class AgentSourceLimitations
 {
     public const RETURN_NOT_SETTLEMENT = 'return_management_not_settlement';
+    public const TRACKING_NOT_DELIVERY = 'shipment_tracking_not_delivery';
 
     public static function supports(mixed $code): bool
     {
-        return $code === self::RETURN_NOT_SETTLEMENT;
+        return in_array($code, [self::RETURN_NOT_SETTLEMENT, self::TRACKING_NOT_DELIVERY], true);
     }
 
     public function forClaims(array $tools, array $claims, string $locale): array
@@ -30,9 +31,13 @@ final class AgentSourceLimitations
                     continue;
                 }
                 $notes[$code] = ['code' => $code, 'tool_execution_id' => $tool['execution_id'], 'evidence_hash' => $hash,
-                    'text' => str_starts_with($locale, 'it')
-                        ? "Limite delle prove: un flag di rimborso in un report e lo stato gestionale di un reso, da soli, non costituiscono una verifica indipendente dell'accredito bancario."
-                        : "Evidence limit: a report's refund flag and a return's management status, by themselves, do not independently verify bank settlement."];
+                    'text' => $code === self::TRACKING_NOT_DELIVERY
+                        ? (str_starts_with($locale, 'it')
+                            ? 'Il corriere, il numero e il link di tracking identificano la spedizione. Per verificarne la consegna serve lo stato effettivo del vettore.'
+                            : 'The carrier, tracking number and tracking link identify the shipment. Delivery requires actual carrier status.')
+                        : (str_starts_with($locale, 'it')
+                            ? "Limite delle prove: un flag di rimborso in un report e lo stato gestionale di un reso, da soli, non costituiscono una verifica indipendente dell'accredito bancario."
+                            : "Evidence limit: a report's refund flag and a return's management status, by themselves, do not independently verify bank settlement.")];
             }
         }
         return array_values($notes);

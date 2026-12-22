@@ -44,6 +44,21 @@ final class AgentEvidenceEnvelopeTest extends TestCase
         $this->assertSame(['status' => 'state'], $envelope->apiTools()[0]['presentation']['field_aliases']);
     }
 
+    public function test_required_observed_filter_contract_is_preserved_in_evidence(): void
+    {
+        $tool = new AgentToolDefinition(name: 'tracking', displayName: 'Tracking', description: 'Shipments by order', kind: 'api',
+            inputSchema: ['type' => 'object', 'required' => ['order_id'], 'properties' => [
+                'order_id' => ['type' => 'integer', 'x-require-observed-identifier' => true],
+            ]], readOnly: true, idempotent: true, physicalMinimum: 1, physicalLikely: 1, physicalMaximum: 1,
+            metadata: ['output_schema' => ['type' => 'array', 'x-record-filter-argument' => 'order_id',
+                'x-record-filter-parent-field' => 'internal_id']]);
+        $envelope = app(AgentEvidenceFactory::class)->empty();
+        $envelope->addToolResult($tool, ['order_id' => 42], [['carrier' => 'Carrier']], 42);
+        $presentation = $envelope->apiTools()[0]['presentation'];
+        $this->assertSame('order_id', $presentation['record_filter_argument']);
+        $this->assertSame('internal_id', $presentation['record_filter_parent_field']);
+    }
+
     public function test_document_evidence_is_grouped_deduplicated_and_masked(): void
     {
         $chunk = [

@@ -4,20 +4,36 @@ declare(strict_types=1);
 
 namespace App\Agent\Evidence;
 
+use App\Agent\Tools\AgentToolDefinition;
 use App\Services\Chat\Reasoning\EvidenceProjector;
 
 /** Exact host-recorded argument dependencies; remote payloads never declare links. */
 final class ToolResultLineage
 {
-    public function capture(array $planned, array $resolved, array $completed, array $evidence): array
+    public static function exactFilterContract(AgentToolDefinition $tool): array
+    {
+        $argument = $tool->metadata['output_schema']['x-record-filter-argument'] ?? null;
+        $parentField = $tool->metadata['output_schema']['x-record-filter-parent-field'] ?? null;
+        if ($tool->kind !== 'api' || ! $tool->readOnly || ! $tool->idempotent
+            || ! is_string($argument) || ! is_string($parentField)
+            || ! preg_match('/^[a-zA-Z0-9_-]+$/D', $parentField)
+            || ! in_array($argument, $tool->inputSchema['required'] ?? [], true)
+            || ($tool->inputSchema['properties'][$argument]['x-require-observed-identifier'] ?? false) !== true) return [];
+
+        return ['record_filter_argument' => $argument, 'record_filter_parent_field' => $parentField];
+    }
+
+    public function capture(array $planned, array $resolved, array $completed, array $evidence, array $filter = []): array
     {
         $bindings = [];
-        $walk = function (array $arguments, string $prefix = '', int $depth = 0) use (&$walk, &$bindings, $resolved, $completed, $evidence): void {
+        $walk = function (array $arguments, string $prefix = '', int $depth = 0) use (&$walk, &$bindings, $resolved, $completed, $evidence, $filter): void {
             if ($depth > 12 || count($bindings) >= 32) return;
             foreach ($arguments as $key => $value) {
                 $argumentPath = $prefix === '' ? (string) $key : $prefix.'.'.$key;
                 if (! is_array($value)) {
-                    $binding = $this->barcodeBinding($argumentPath, $value, $resolved, $completed, $evidence);
+                    $binding = ($filter['record_filter_argument'] ?? null) === $argumentPath
+                        ? $this->filteredParentBinding($argumentPath, $value, $resolved, $completed, $evidence, $filter['record_filter_parent_field'])
+                        : $this->barcodeBinding($argumentPath, $value, $resolved, $completed, $evidence);
                     if ($binding !== null) $bindings[] = $binding;
                     continue;
                 }
@@ -71,12 +87,14 @@ final class ToolResultLineage
             $matchesArgument = $identifier === $this->identifier($argument) || ($barcode && $argument === '[CARD]');
             // A declared exact, required filter can scope child rows such as shipments
             // whose payload omits the parent ID. The parent record must attest that ID.
-            $filteredByParent = $entry !== null && $identifier !== null
+            $relative = $entry === null ? null : ($entry['path'] === '$' ? $binding['source_path'] : substr($binding['source_path'], strlen($entry['path']) + 1));
+            $parentField = $source['presentation']['record_filter_parent_field'] ?? null;
+            $filteredByParent = $entry !== null && $identifier !== null && is_string($parentField)
                 && ($source['presentation']['record_filter_argument'] ?? null) === $binding['argument_path']
-                && in_array($identifier, EvidenceProjector::identities($entry['record'], $parent['presentation']['identity_fields'] ?? []), true);
+                && $relative === $parentField
+                && ($this->identifier(EvidenceProjector::identityFields($entry['record'], $parent['presentation']['identity_fields'] ?? [])[$parentField] ?? null) === $identifier);
             if ($entry === null || $identifier === null || (! in_array($identifier, $identities, true) && ! $filteredByParent)
                 || ! $matchesArgument || ! hash_equals(hash('sha256', $identifier), (string) ($binding['value_hash'] ?? ''))) continue;
-            $relative = $entry['path'] === '$' ? $binding['source_path'] : substr($binding['source_path'], strlen($entry['path']) + 1);
             $values = $this->pathValues($entry['record'], $relative);
             $item = $barcode ? $this->barcodeItem($parent, $entry['path'], $binding['source_path']) : null;
             $itemReference = isset($item['reference_field']) ? $this->identifier(data_get($parent['result'], $item['path'].'.'.$item['reference_field'])) : null;
@@ -109,6 +127,28 @@ final class ToolResultLineage
         }
 
         return $anchored;
+    }
+
+    /** A later planner may use a literal parent ID. Recover only a unique completed record's declared identity. */
+    private function filteredParentBinding(string $argumentPath, mixed $value, array $resolved, array $completed, array $evidence, string $parentField): ?array
+    {
+        $identifier = $this->identifier($value);
+        if ($identifier === null || $identifier !== $this->identifier(data_get($resolved, $argumentPath))) return null;
+        $matches = [];
+        foreach ($completed as $action) {
+            if (($action['status'] ?? null) !== 'completed' || ! is_int($action['execution_id'] ?? null)) continue;
+            $parent = $this->observation($evidence, $action['execution_id']);
+            if ($parent === null || ! $this->intact($parent)) continue;
+            foreach (EvidenceProjector::records($parent) as $entry) {
+                $fields = EvidenceProjector::identityFields($entry['record'], $parent['presentation']['identity_fields'] ?? []);
+                if ($this->identifier($fields[$parentField] ?? null) !== $identifier) continue;
+                $path = $entry['path'] === '$' ? $parentField : $entry['path'].'.'.$parentField;
+                $matches[$parent['execution_id'].':'.$path] = ['parent_execution_id' => $parent['execution_id'],
+                    'parent_evidence_hash' => $parent['evidence_hash'], 'source_path' => $path,
+                    'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
+            }
+        }
+        return count($matches) === 1 ? reset($matches) : null;
     }
 
     /** Recover a literal barcode only if a unique typed field or item of a completed record supplied it. */
