@@ -110,6 +110,7 @@ final readonly class AgentPlanner
                 ]],
                 [
                     'temperature' => 0,
+                    ...$compactVerified && $attempt === 0 ? ['reasoning' => ['effort' => 'none']] : [],
                     'tools' => [$this->submissionTool()],
                     'tool_choice' => ['type' => 'function', 'function' => ['name' => 'submit_agent_plan']],
                 ],

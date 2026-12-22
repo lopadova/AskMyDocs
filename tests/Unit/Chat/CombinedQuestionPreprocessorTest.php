@@ -42,6 +42,19 @@ final class CombinedQuestionPreprocessorTest extends TestCase
         $this->assertNull(QuestionUnderstanding::fromArray($result->toArray())->initialPlan);
     }
 
+    public function test_verified_research_initial_plan_uses_fast_structured_generation(): void
+    {
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithProvider')->once()->andReturnUsing(function ($provider, $system, $messages, $options) {
+            $this->assertSame(['effort' => 'none'], $options['reasoning']);
+            $this->assertArrayHasKey('initial_plan', $options['response_format']['json_schema']['schema']['properties']);
+            return new AiResponse(json_encode([...$this->payload(), 'deliverable' => ['kind' => 'answer', 'quantity' => null, 'freshness' => 'current'],
+                'initial_plan' => ['actions' => []]]), 'fake', 'fake');
+        });
+        $result = (new ChatQuestionPreprocessor($ai))->interpret('Stato ordine', initialPlanning: [...$this->planning(), 'verified_research' => true], textSession: true);
+        $this->assertTrue($result->available);
+    }
+
     public function test_malformed_combined_json_recovers_interpretation_separately(): void
     {
         $ai = Mockery::mock(AiManager::class);

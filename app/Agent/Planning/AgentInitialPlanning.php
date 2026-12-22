@@ -25,6 +25,8 @@ final readonly class AgentInitialPlanning
         $contract = $this->planner->initialPlanningContract($context, $tools, $snapshot, $depth, $run->usesSessionEvidence());
         if (app(\App\Agent\AgentTwoCallSearch::class)->enabled($run)) {
             $contract['two_call_search'] = true;
+        } elseif (app(\App\Agent\AgentVerifiedResearch::class)->enabled($run)) {
+            $contract['verified_research'] = true;
         }
 
         return $contract;
