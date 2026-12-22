@@ -662,7 +662,7 @@ final class AgentMessageControllerTest extends TestCase
         if ($literalDocument) {
             $this->assertStringContainsString($literalExcerpt, json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
             $this->assertStringNotContainsString('vorheriger Absatz', json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
-            Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0'], $request['questions']['safe_0']));
+            Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0']));
         }
         if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
         if ($maxFindings) {
