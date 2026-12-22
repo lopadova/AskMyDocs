@@ -482,11 +482,12 @@ final class AgentMessageControllerTest extends TestCase
             'partially accepted review repairs a rejected citation from the same source' => [false, false, true, true, false, true, false, false, false, true],
             'a rejected translation retains only its independently relevant literal excerpt' => [false, false, true, true, false, true, false, false, false, false, true],
             'a rejected translation retains a shorter repaired excerpt from long correspondence' => [false, false, true, true, false, true, false, false, false, false, true, true],
+            'a rejected literal relevance decision selects only exact independently relevant source words' => [false, false, true, true, false, true, false, false, false, false, true, true, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false, bool $longLiteralDocument = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false, bool $longLiteralDocument = false, bool $fallbackLiteralDocument = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -525,7 +526,7 @@ final class AgentMessageControllerTest extends TestCase
         $this->app->instance(ChatRetrievalService::class, $search);
         $rejected = [];
         Http::preventStrayRequests();
-        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $literalExcerpt) {
+        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $literalExcerpt, $fallbackLiteralDocument) {
             $answers = [];
             foreach ($request['questions'] as $key => $criterion) {
                 if ($criterion['type'] === 'noul') {
@@ -549,6 +550,7 @@ final class AgentMessageControllerTest extends TestCase
                     if (str_starts_with($key, 'excerpt_') && $literalDocument) {
                         $this->assertSame($literalExcerpt, data_get($request->data(), 'state.excerpts.0.quote'));
                         $this->assertNull(data_get($request->data(), 'state.candidates'));
+                        if ($fallbackLiteralDocument) $probability = .01;
                     }
                     $answers[$key] = ['type' => 'noul', 'noul' => $probability];
                 } else {
@@ -563,7 +565,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, $literalExcerpt, $longLiteralDocument, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, $literalExcerpt, $longLiteralDocument, $fallbackLiteralDocument, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -577,6 +579,14 @@ final class AgentMessageControllerTest extends TestCase
             if (($options['response_format']['type'] ?? null) === 'json_object') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $this->assertSame($question, $input['question']);
+                if (isset($input['excerpts'])) {
+                    $this->assertTrue($fallbackLiteralDocument);
+                    $this->assertSame($literalExcerpt, $input['excerpts'][0]['quote']);
+                    return new AiResponse(json_encode(['selections' => [
+                        ['id' => $input['excerpts'][0]['id'], 'quote' => 'Invented quote outside the source.'],
+                        ['id' => $input['excerpts'][0]['id'], 'quote' => $literalExcerpt],
+                    ]], JSON_THROW_ON_ERROR), 'fake', 'fake-agent', finishReason: 'stop');
+                }
                 if (isset($input['drafts'])) {
                     $repairs = [];
                     foreach ($input['drafts'] as $draft) {
