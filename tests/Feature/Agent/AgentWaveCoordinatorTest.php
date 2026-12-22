@@ -422,8 +422,19 @@ final class AgentWaveCoordinatorTest extends TestCase
         $this->assertTrue($verified->discoveryExhausted($run, [], $completed, 'search_knowledge_base', ['query' => 'RU123456 importo']));
         $this->assertTrue($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'rapporti', 'limit' => 50]));
         $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'Rapporto resi']));
+        $titleLookup = $run->toolExecutions()->create(['logical_index' => 4, 'tool_name' => 'list_knowledge_documents',
+            'tool_kind' => 'catalog', 'status' => 'completed', 'arguments_json' => ['query' => 'Rapporto resi'],
+            'physical_request_count' => 0, 'completed_at' => now()]);
+        $completed[] = ['execution_id' => $titleLookup->id, 'tool' => 'list_knowledge_documents', 'status' => 'completed'];
+        $this->assertTrue($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'resi']));
+        $run->forceFill(['input_json' => [...$run->input_json, 'question' => $question.' Leggi anche il documento «resi».']])->save();
+        $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'list_knowledge_documents', ['query' => 'resi']));
         $this->assertFalse($verified->discoveryExhausted($run, ['document_coordinates' => [['title' => 'RU123456', 'document_id' => 7]]], $completed,
             'search_knowledge_base', ['query' => 'RU123456 importo']));
+        $this->assertTrue($verified->discoveryExhausted($run, ['document_coordinates' => [['title' => 'U999999', 'document_id' => 8]]], $completed,
+            'search_knowledge_base', ['query' => 'RU123456 importo U999999']));
+        $this->assertFalse($verified->discoveryExhausted($run, [], $completed,
+            'search_knowledge_base', ['query' => 'U999999 importo']));
         $this->assertFalse($verified->discoveryExhausted($run, [], $completed, 'read_knowledge_context', ['document_id' => 7]));
     }
 

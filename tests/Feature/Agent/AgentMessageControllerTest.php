@@ -474,11 +474,12 @@ final class AgentMessageControllerTest extends TestCase
             'single worker with unsupported final answer' => [false, true],
             'unrelated case cannot become a verified finding' => [false, false, true],
             'second review of exact case recovers a missed fact' => [false, false, true, true],
+            'explicit sources survive merged current intent and use source passages' => [false, false, true, true, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -489,7 +490,8 @@ final class AgentMessageControllerTest extends TestCase
         ProjectMembership::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm', 'role' => 'member']);
         $conversation = Conversation::create(['tenant_id' => 'acme', 'user_id' => $user->id, 'project_key' => 'crm']);
         $conversation->messages()->create(['role' => 'user', 'content' => 'Ho fatto un acquisto come ospite.']);
-        $question = $caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?';
+        $question = $mergedCurrent ? 'Dalle email archiviate, per U999999 come procedo per il reso e le istruzioni?'
+            : ($caseSpecific ? 'Per U999999 come procedo per il reso e le istruzioni?' : 'Come procedo per il reso e le istruzioni?');
         $facts = ['Gli ordini ospite si gestiscono dalla pagina resi per utenti non registrati.',
             'Dopo la richiesta di reso le istruzioni arrivano via email.'];
         $payment = 'PayPal è disponibile in caso di pagamento rifiutato.';
@@ -537,7 +539,7 @@ final class AgentMessageControllerTest extends TestCase
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, &$revisited, &$finalPrompt, &$interimBeforeFinal): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -559,10 +561,14 @@ final class AgentMessageControllerTest extends TestCase
                     foreach ([$facts[0], $facts[1], $payment] as $fact) {
                         if ($missedFact && $fact === $facts[1] && ! $secondRead) continue;
                         if (str_contains($source['content'], $fact)) {
-                            $findings[] = ['source' => $source['id'], 'text' => $fact, 'quote' => $fact];
+                            $findings[] = ['source' => $source['id'], 'text' => $fact, ...($mergedCurrent
+                                ? ['passage_start' => 0, 'passage_end' => 0] : ['quote' => $fact])];
                             if ($fact === $facts[0]) {
                                 $findings[] = ['source' => $source['id'], 'text' => 'Il rimborso è integrale.', 'quote' => $fact];
                                 $findings[] = ['source' => $source['id'], 'text' => 'Reso entro due mesi.', 'quote' => 'Reso entro due mesi.'];
+                                if ($mergedCurrent) {
+                                    $findings[] = ['source' => $source['id'], 'text' => 'Reso già rimborsato.', 'passage_start' => 999, 'passage_end' => 999];
+                                }
                             }
                         }
                     }
@@ -581,7 +587,8 @@ final class AgentMessageControllerTest extends TestCase
         $this->assertTrue(data_get($run->input_json, 'verified_research'));
         $run->update(['result_json' => ['question_understanding' => ['available' => true, 'language' => 'it', 'intent' => $question,
             'action' => 'research', 'requires_research' => true, 'follow_up_target' => 'sources',
-            ...$caseSpecific ? ['focus' => ['identifiers' => ['U999999']]] : []]]]);
+            ...$caseSpecific ? ['focus' => ['identifiers' => ['U999999']]] : [],
+            ...$mergedCurrent ? ['deliverable' => ['kind' => 'summary', 'freshness' => 'current'], 'subquestions' => [['identifiers' => ['U999999'], 'question' => $question, 'deliverable' => ['kind' => 'summary', 'freshness' => 'current']]]] : []]]]);
         for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) {
             app(AgentRunHandler::class)->handle($run->fresh());
         }
@@ -606,11 +613,11 @@ final class AgentMessageControllerTest extends TestCase
 
     public static function progressiveApiRecordModes(): array
     {
-        return ['semantic facts' => [false, false], 'literal status and total plus additional details' => [true, false], 'only literal business fields requested' => [true, true], 'raw declared API fields requested' => [true, true, true], 'invalid interpretation with explicit values' => [true, false, false, true], 'qualified record fields' => [true, true, false, false, true], 'order and return comparison with missing return' => [true, true, false, false, true, true]];
+        return ['semantic facts' => [false, false], 'literal status and total plus additional details' => [true, false], 'only literal business fields requested' => [true, true], 'raw declared API fields requested' => [true, true, true], 'invalid interpretation with explicit values' => [true, false, false, true], 'qualified record fields' => [true, true, false, false, true], 'order and return comparison with missing return' => [true, true, false, false, true, true], 'missing explicit documentary source cannot mark completion' => [true, true, false, false, false, false, true]];
     }
 
     #[DataProvider('progressiveApiRecordModes')]
-    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(bool $literalFields, bool $literalOnly, bool $rawFields = false, bool $interpretationFailed = false, bool $qualifiedFields = false, bool $comparison = false): void
+    public function test_progressive_api_chat_connects_order_to_zero_stock_and_composes_from_verified_records(bool $literalFields, bool $literalOnly, bool $rawFields = false, bool $interpretationFailed = false, bool $qualifiedFields = false, bool $comparison = false, bool $missingDocuments = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => false, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -624,6 +631,7 @@ final class AgentMessageControllerTest extends TestCase
         if ($literalOnly) $question = 'Per U999999 riporta stato attuale e totale nella valuta originale.';
         elseif ($literalFields) $question .= ' Riporta anche stato attuale e totale nella valuta originale.';
         if ($comparison) $question = 'Confronta stato e totale dell’ordine U999999 con il totale del reso RU123456, nella valuta originale.';
+        if ($missingDocuments) $question .= ' Incrocia l’email «Rapporto resi»: perché il cliente chiede il reso?';
         $literalFact = 'U999999 · Stato SPEDITO · Totale 245 USD';
         $barcode = 8057807017696;
         $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', 'L’articolo SKU1 è stato ordinato in quantità 1.'];
@@ -749,7 +757,8 @@ final class AgentMessageControllerTest extends TestCase
             'deliverable' => ['kind' => 'summary', 'quantity' => null, 'freshness' => 'current']]]]);
         for ($delivery = 0; $delivery < 8 && ! $run->fresh()->isTerminal(); $delivery++) app(AgentRunHandler::class)->handle($run->fresh());
         $run->refresh();
-        $this->assertSame($comparison ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
+        $this->assertSame($comparison || $missingDocuments ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
+        if ($missingDocuments) $this->assertFalse(data_get($run->result_json, 'response.grounding.coverage_validation.sufficient'));
         $this->assertSame('verified_research', data_get($run->result_json, 'response.grounding.route'));
         $this->assertSame($literalOnly ? 1 : ($literalFields ? 3 : 2), $interimBeforeFinal);
         if ($literalOnly) {
@@ -757,7 +766,7 @@ final class AgentMessageControllerTest extends TestCase
             $this->assertCount(1, data_get($run->result_json, 'response.tool_sources'));
             $this->assertSame([$literalFact], array_column(data_get($run->result_json, 'response.grounding.claims'), 'text'));
             if ($comparison) {
-                $this->assertStringContainsString('Per U999999 risultano stato SPEDITO e totale 245 USD.', $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
+                $this->assertStringContainsString('Per l’ordine U999999 risultano stato SPEDITO e totale 245 USD.', $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
                 $this->assertStringContainsString('Non ho un riscontro gestionale verificato per RU123456.', $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
                 $this->assertStringNotContainsString('Il reso è confermato', $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
             }

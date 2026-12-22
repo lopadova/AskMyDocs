@@ -476,11 +476,20 @@ final class AgentWaveCoordinator
                 }
                 $adopt($id, $observation);
             }
-            // In mixed waves, all completed tool observations are durably adopted.
-            // Review structured results before documentary extraction.
-            usort($reviews, static fn ($a, $b) => ($b[0]->tool_kind === 'api') <=> ($a[0]->tool_kind === 'api'));
+            // In mixed waves the first literal API results are already visible.
+            // Review the adopted documents together, so overlapping search results
+            // do not each trigger a separate model request and chat update.
+            $verified = app(\App\Agent\AgentVerifiedResearch::class);
+            $documentIds = [];
             foreach ($reviews as [$execution, $observationData]) {
-                app(\App\Agent\AgentVerifiedResearch::class)->observe($run, $execution, $evidence->jsonSerialize(), $observationData);
+                if ($execution->tool_kind === 'api') {
+                    $verified->observe($run, $execution, $evidence->jsonSerialize(), $observationData);
+                } elseif ($execution->status === 'completed') {
+                    array_push($documentIds, ...array_column($observationData['documents'] ?? [], 'document_id'));
+                }
+            }
+            if ($documentIds !== []) {
+                $verified->observeDocuments($run, $evidence->jsonSerialize(), array_values(array_unique($documentIds)));
             }
             $this->checkpoint($run, $evidence, $completed, $results);
             $wave['status'] = $pending === [] ? 'completed' : 'waiting';
