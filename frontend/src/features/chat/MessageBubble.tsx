@@ -52,6 +52,8 @@ export interface MessageBubbleProps {
     projectKey?: string | null;
     streaming?: boolean;
     activityInfo?: ReactNode;
+    researchComplete?: boolean;
+    researchActive?: boolean;
     orderLookup?: ReactNode;
     /**
      * v4.5/W7 Tier 1 #2 — assistant-only. Wired by the parent
@@ -106,6 +108,8 @@ export function MessageBubble({
     projectKey,
     streaming = false,
     activityInfo,
+    researchComplete = false,
+    researchActive = false,
     orderLookup,
     onRegenerate,
     onBranch,
@@ -195,25 +199,37 @@ export function MessageBubble({
     if (meta.session_interim) {
         const verified = meta.grounding?.route === 'verified_research';
         const displaySources = citations.length > 0 || toolSources.length > 0;
+        const body = <div data-testid={`chat-message-${messageId}-body`} className="chat-research-update-body">
+            <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
+        </div>;
+        const sources = displaySources && (
+            <details className="chat-research-update-details">
+                <summary>{t('Sources')} · {citations.length + toolSources.length}</summary>
+                <CitationsPopover citations={citations} onOpenSource={onOpenSource}
+                    toolSources={toolSources} onOpenToolSource={setOpenToolSource} />
+            </details>
+        );
         return (
             <div data-testid={`chat-message-${messageId}`} data-role="assistant" data-interim="true" className="chat-research-update">
-                <div className="chat-research-update-label">{t(verified ? 'Research update · verified' : 'Research update')}</div>
-                {verified ? (
-                    <div data-testid={`chat-message-${messageId}-body`} className="chat-research-update-body">
-                        <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
-                    </div>
+                {verified && researchComplete ? (
+                    <details className="chat-research-update-details">
+                        <summary>{t('Verified findings from the research')}</summary>
+                        {body}
+                        {sources}
+                    </details>
                 ) : (
-                    <details className="chat-research-update-details">
-                        <summary>{t('Retrieved information')}</summary>
-                        <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
-                    </details>
-                )}
-                {displaySources && (
-                    <details className="chat-research-update-details">
-                        <summary>{t('Sources')} · {citations.length + toolSources.length}</summary>
-                        <CitationsPopover citations={citations} onOpenSource={onOpenSource}
-                            toolSources={toolSources} onOpenToolSource={setOpenToolSource} />
-                    </details>
+                    <>
+                        <div className="chat-research-update-label">{t(verified
+                            ? (researchActive ? 'Verified information · research continues' : 'Research update · verified')
+                            : 'Research update')}</div>
+                        {verified ? body : (
+                            <details className="chat-research-update-details">
+                                <summary>{t('Retrieved information')}</summary>
+                                {body}
+                            </details>
+                        )}
+                        {sources}
+                    </>
                 )}
                 {openToolSource && typeof messageId === 'number' && (
                     <ToolSourceModal source={openToolSource} conversationId={conversationId} messageId={messageId}

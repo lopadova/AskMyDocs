@@ -176,6 +176,8 @@ export const IT_MESSAGES: Record<string, string> = {
     'Confirmation needed': 'Conferma richiesta',
     'Verified so far': 'Verificato finora',
     'Research update · verified': 'Aggiornamento ricerca · verificato',
+    'Verified information · research continues': 'Informazioni verificate · approfondimento in corso',
+    'Verified findings from the research': 'Informazioni verificate durante la ricerca',
     'Research update': 'Aggiornamento ricerca',
     'Retrieved information': 'Informazioni recuperate',
     'Sources': 'Fonti',

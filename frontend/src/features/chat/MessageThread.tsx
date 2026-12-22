@@ -359,6 +359,8 @@ export function MessageThread({
                                 message={m}
                                 projectKey={projectKey}
                                 streaming={streaming}
+                                researchComplete={hasFinalAnswer}
+                                researchActive={runActive && !hasFinalAnswer}
                                 activityInfo={activityInfo}
                                 orderLookup={m.role === 'assistant' && !metadata?.session_interim ? orders : undefined}
                                 onRegenerate={regenerateHandler}

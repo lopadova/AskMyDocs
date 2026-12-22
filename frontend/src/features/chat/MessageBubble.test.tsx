@@ -25,6 +25,20 @@ describe('MessageBubble', () => {
         expect(screen.queryByTestId('chat-message-126-provider-model')).not.toBeInTheDocument();
     });
 
+    it('keeps verified findings visible during research and collapses them once the final answer is present', () => {
+        const message: Message = { id: 128, role: 'assistant', content: 'L’ordine è spedito.',
+            metadata: { session_interim: true, grounding: { status: 'grounded', route: 'verified_research' } },
+            rating: null, created_at: '2026-09-30T09:00:00+00:00' };
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const { container, rerender } = render(<QueryClientProvider client={client}><MessageBubble conversationId={8} message={message} researchActive /></QueryClientProvider>);
+        expect(screen.getByTestId('chat-message-128-body')).toBeVisible();
+        expect(container.querySelector('.chat-research-update-label')).toBeInTheDocument();
+        rerender(<QueryClientProvider client={client}><MessageBubble conversationId={8} message={message} researchComplete /></QueryClientProvider>);
+        const disclosure = container.querySelector('details');
+        expect(disclosure).not.toHaveAttribute('open');
+        expect(disclosure).toHaveTextContent(message.content);
+    });
+
     it('keeps older raw retrieval messages folded until the user expands them', () => {
         const message: Message = { id: 127, role: 'assistant', content: 'Raw email header and unrelated text.',
             metadata: { session_interim: true, grounding: { status: 'host_verified', reason: 'research_observation' } },
