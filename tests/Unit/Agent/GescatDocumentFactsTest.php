@@ -21,6 +21,14 @@ final class GescatDocumentFactsTest extends TestCase
         $this->assertNull($facts->find($question, 'Report', $row));
     }
 
+    public function test_report_distinguishes_original_currency_and_euro_equivalent(): void
+    {
+        $header = 'Pcode Causale Ordine Data ordine Nome cliente Pagamento Nota credito Rimborso Totale NC Totale NC euro Rientrati';
+        $row = 'RU123 Prodotto fallato U456 02/10/2026 Example Customer Stripe 74756/UC SI $ 275.00 € 237,31 1';
+        $finding = (new GescatDocumentFacts)->find('Resi giornalieri confermati RU123 ordine U456', 'Report', "$header $row");
+        $this->assertStringContainsString('totale NC $ 275.00, totale NC in euro € 237,31', $finding['text']);
+    }
+
     public function test_return_reason_decodes_presentation_entities_without_rendering_markup(): void
     {
         $this->assertSame('Prestazioni o qualità non soddisfacenti',

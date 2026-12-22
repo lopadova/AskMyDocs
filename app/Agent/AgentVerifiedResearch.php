@@ -130,21 +130,29 @@ final readonly class AgentVerifiedResearch
                 $parts = [EvidenceProjector::isProductBarcodeField($reference) ? 'Barcode '.$record[$reference] : (string) $record[$reference]];
                 $currency = $aliases['currency'] ?? '';
                 $validCurrency = is_string($record[$currency] ?? null) && preg_match('/^[A-Z]{3}$/D', $record[$currency]);
-                foreach (array_intersect(['status', 'date', 'total', 'currency', 'reason'], $requested) as $role) {
+                if ($validCurrency && $record[$currency] !== 'EUR' && isset($aliases['total_eur'])
+                    && in_array('return', $this->recordScope($bound['path']), true) && in_array('total', $requested, true)) {
+                    $requested[] = 'total_eur';
+                }
+                foreach (array_intersect(['status', 'date', 'total', 'currency', 'reason', 'total_eur'], $requested) as $role) {
                     $field = $aliases[$role] ?? null;
                     if (! is_string($field) || ! isset($record[$field]) || ! is_scalar($record[$field])) continue;
                     $value = $record[$field];
                     if (mb_strlen((string) $value) > 80 || trim((string) $value) === '' || preg_match('/[\r\n|]/', (string) $value)) continue;
                     if ($role === 'currency' && (! $validCurrency || isset($fields[$field]))) continue;
-                    if ($role === 'total' && (! is_numeric($value) || ! is_finite((float) $value))) continue;
+                    if (in_array($role, ['total', 'total_eur'], true) && (! is_numeric($value) || ! is_finite((float) $value))) continue;
                     $fields[$field] = $value;
                     $display = $role === 'reason' ? GescatDocumentFacts::displayReason((string) $value) : (string) $value;
                     if ($role === 'total' && $validCurrency) {
                         $fields[$currency] = $record[$currency];
                         $display .= ' '.$record[$currency];
                     }
-                    $label = $role === 'reason' ? (str_starts_with($locale, 'it') ? 'Causale' : 'Reason')
-                        : __('kb.record_fields.'.$role, [], \App\Support\SupportedLocale::catalog($context->locale));
+                    if ($role === 'total_eur') $display .= ' EUR';
+                    $label = match ($role) {
+                        'reason' => str_starts_with($locale, 'it') ? 'Causale' : 'Reason',
+                        'total_eur' => str_starts_with($locale, 'it') ? 'Totale in euro' : 'Total in EUR',
+                        default => __('kb.record_fields.'.$role, [], \App\Support\SupportedLocale::catalog($context->locale)),
+                    };
                     $parts[] = $label.' '.$display;
                 }
                 if (count($parts) === 1) continue;
