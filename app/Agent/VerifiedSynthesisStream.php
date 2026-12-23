@@ -69,7 +69,18 @@ final class VerifiedSynthesisStream
                 continue;
             }
             $selected = array_intersect_key($this->claims, array_flip($indices));
+            if (isset($this->claims[0]['item_name'])) {
+                $index = $indices[0];
+                $label = $this->claims[$index]['item_name'];
+                $plain = trim(str_replace('**', '', $raw));
+                if (count($indices) !== 1 || ($this->covered && $index <= array_key_last($this->covered))
+                    || ! preg_match('/^'.preg_quote($label, '/').'(?:\s|[,:.—–-])(.{12,})$/iuD', $plain)) {
+                    $this->rejected = true;
+                    continue;
+                }
+            }
             $evidence = implode("\n", array_column($selected, 'text'));
+            if (isset($label)) $evidence = $label."\n".$evidence;
             $codes = array_merge([], ...array_values(array_column($selected, 'case_codes')));
             $computedCount = preg_match('/^\d+ (?:record distinti verificati|distinct verified records)$/iuD', trim($raw, " *.\n"));
             if ($computedCount ? ! VerifiedRecordCounts::supports($raw, $this->counts, $indices)

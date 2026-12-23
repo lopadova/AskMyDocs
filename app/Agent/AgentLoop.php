@@ -114,6 +114,13 @@ final readonly class AgentLoop
                 fn () => app(AgentCatalogInventory::class)->answer($run, $context, $budget, $kind));
             if ($inventory !== null) return $inventory;
         }
+        if ($sessionEvidence && ! $retrieved && ! $completed && $understanding === null
+            && AgentListFollowUp::selection($question) !== null) {
+            $this->control->ensureActive($run);
+            $follow = $this->diagnostics->measure($run, 'kb.list_follow_up',
+                fn () => app(AgentListFollowUp::class)->load($run, $context, $budget));
+            if ($follow !== null) return $follow;
+        }
         if ($sessionEvidence && ! $retrieved && ! $evidence->hasEvidence() && ! isset($run->result_json['session_context_gap'])) {
             $evidence->import($this->diagnostics->measure($run, 'context.session_evidence',
                 fn () => app(AgentSessionEvidence::class)->load($run, $context)));

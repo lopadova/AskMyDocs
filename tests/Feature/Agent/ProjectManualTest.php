@@ -326,6 +326,68 @@ final class ProjectManualTest extends TestCase
         $this->assertNull(\App\Agent\AgentCatalogInventory::identity('manuale-istruzioni-example', 'products'));
     }
 
+    public function test_list_selection_only_shortcuts_unqualified_references(): void
+    {
+        foreach (['Descrivi ognuno' => 'all', 'Describe each one' => 'all', 'Confrontali' => 'compare',
+            'Il secondo?' => 1, 'Describe the third one' => 2, 'A cosa serve il primo?' => 0,
+            'Quanto costa il secondo?' => null, 'Descrivi ciascuno dei clienti' => null, 'Come funziona?' => null] as $q => $expected) {
+            $this->assertSame($expected, \App\Agent\AgentListFollowUp::selection($q), $q);
+        }
+    }
+
+    #[TestWith(['seven'])]
+    #[TestWith(['all'])]
+    #[TestWith(['wrong'])]
+    #[TestWith(['revoked'])]
+    #[TestWith(['ordinal'])]
+    public function test_list_follow_up_reuses_order_and_checks_each_citation(string $mode): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        $actor = $this->actor();
+        $doc = $this->document('Orbit product overview', 'Orbit gestisce gli ordini e organizza le spedizioni.');
+        $this->document('Alpha product overview', 'Alpha gestisce le presenze dei dipendenti.');
+        $this->document('Private product overview', 'Restricted', restricted: true);
+        $extra = $mode === 'seven' ? ['Pico', 'Quartz', 'Red', 'Site', 'Tune'] : [];
+        foreach ($extra as $name) $this->document($name.' product overview', $name.' genera report di vendita per il negozio.');
+        $first = $this->runFor($actor, 'Quanti software abbiamo a disposizione?');
+        $execute = fn ($run) => app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $execute($first);
+        $this->document('Beta product overview', 'Not in previous list');
+        $q = $mode === 'ordinal' ? 'A cosa serve il secondo?' : 'Mi fai una breve descrizione di ciascuno e mi dici a cosa serve?';
+        $next = $first->conversation->messages()->create(['role' => 'user', 'content' => $q]);
+        $run = $first->replicate();
+        $run->forceFill(['run_id' => (string) Str::uuid(), 'status' => AgentRun::STATUS_QUEUED, 'result_json' => [],
+            'started_at' => null, 'completed_at' => null, 'counters_json' => [], 'input_json' => [
+                ...$first->input_json, 'question' => $q, 'user_message_id' => $next->id]])->save();
+        $ai = \Mockery::mock(\App\Ai\AiManager::class)->makePartial();
+        $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function ($system, $messages, $options) use ($mode, $doc, $actor, $extra) {
+            $this->assertStringNotContainsString('Private', json_encode($messages));
+            $this->assertStringNotContainsString('Beta', json_encode($messages));
+            $this->assertStringContainsString('Orbit gestisce', json_encode($messages));
+            if ($mode === 'revoked') {
+                KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
+                    'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
+            }
+            $draft = $mode === 'ordinal' ? '**Orbit** gestisce gli ordini. [[F:1]]'
+                : "**Alpha** gestisce le presenze. [[F:1]]\n\n**Orbit** gestisce gli ordini. ".($mode === 'wrong' ? '[[F:1]]' : '[[F:2]]');
+            foreach ($extra as $i => $name) $draft .= "\n\n**".$name.'** genera report di vendita. [[F:'.($i + 3).']]';
+            foreach (mb_str_split($draft, 5) as $delta) ($options['on_text_delta'])($delta);
+            return new \App\Ai\AiResponse($draft, 'fake', 'fake-agent', finishReason: 'stop');
+        });
+        $this->app->instance(\App\Ai\AiManager::class, $ai);
+        $execute($run);
+        $run->refresh();
+        $this->assertSame(in_array($mode, ['wrong', 'revoked']) ? 'partial' : 'completed', $run->status, $run->error_code ?? '');
+        $answer = $run->result_json['response'];
+        $this->assertSame($mode === 'revoked' ? 0 : (in_array($mode, ['ordinal', 'wrong']) ? 1 : 2 + count($extra)), count($answer['citations']));
+        if ($mode === 'wrong') $this->assertStringContainsString('non verificata per Orbit', $answer['answer']);
+        if ($mode === 'revoked') $this->assertStringNotContainsString('Orbit', json_encode($answer));
+        if ($mode === 'all' || $extra) $this->assertSame(2 + count($extra), $run->events()->where('type', 'synthesis.snapshot')->count());
+        if ($mode === 'ordinal') $this->assertStringNotContainsString('Alpha', $answer['answer']);
+        Http::assertNothingSent();
+    }
+
     private function actor(): User
     {
         $actor = User::create(['name' => 'Reader', 'email' => 'manual-reader@example.test', 'password' => 'password']);
