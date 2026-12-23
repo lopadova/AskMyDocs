@@ -475,8 +475,25 @@ final readonly class AgentVerifiedResearch
         $evidence = $outcome->evidence->jsonSerialize();
         $run->refresh();
         app(AgentRunControl::class)->ensureActive($run);
-        $safe = $this->access->current($run, $context, $evidence, allowDocumentExpansion: false);
-        $claims = $this->currentClaims($run, $safe);
+        $manual = $outcome->stopReason === AgentProjectManual::ROUTE;
+        $read = function (AgentRun $run) use ($manual, $context, $evidence): array {
+            if ($manual) {
+                // Recheck manual revisions, filters, ACLs and ordered invoice coverage on every publication.
+                $source = app(AgentProjectManual::class)->response($run, $context, $this->intent($run));
+                $safe = $source?->evidence->jsonSerialize() ?? [];
+                $claims = [];
+                foreach ($safe['documents'] ?? [] as $document) {
+                    foreach ($document['evidence'] as $chunk) {
+                        $claims[] = ['kind' => 'source_excerpt', 'text' => $chunk['content'], 'quote' => $chunk['content'],
+                            'document_id' => $document['document_id'], 'evidence_hash' => $chunk['evidence_hash']];
+                    }
+                }
+                return [$safe, $claims];
+            }
+            $safe = $this->access->current($run, $context, $evidence, allowDocumentExpansion: false);
+            return [$safe, $this->currentClaims($run, $safe)];
+        };
+        [$safe, $claims] = $read($run);
         $italian = str_starts_with($context->locale, 'it');
         if ($claims === []) {
             return new AgentAnswer($this->partialAnswer($run, $safe, [], $italian), $context->locale, 'partial', [], [],
@@ -505,6 +522,10 @@ final readonly class AgentVerifiedResearch
             .'Separate reports, requests, promises and current records. Translate quotations faithfully, attribute differing accounts and explain uncertainty only where needed. '
             .'For comparisons include both verified values and state how they differ. If asked for a judgment, explain it using the numbered facts. '
             .'Cite each paragraph with its supporting finding numbers. End with [[PARTIAL]] only if a requested detail could not be established.'];
+        if ($manual) {
+            $messages[array_key_last($messages)]['content'] .= ' Explain the purpose and practical uses for an overview. Avoid setup steps unless requested. '
+                .'Use plain language without mentioning findings or the manual selection process. If the excerpts do not answer the question, state the gap and end with [[PARTIAL]].';
+        }
         if ($recordAvailability !== []) {
             $messages[array_key_last($messages)]['content'] .= ' The following record metadata confirms only field availability, not values: '
                 .json_encode($recordAvailability, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
@@ -513,7 +534,9 @@ final readonly class AgentVerifiedResearch
         if ($sourceLimits !== []) {
             $messages[array_key_last($messages)]['content'] .= ' Respect these source limitations when relevant to the question: '.implode(' ', $sourceLimits);
         }
-        $answer = $this->partialAnswer($run, $safe, $claims, $italian, $displayBlocks);
+        $displayBlocks = [];
+        $answer = $manual ? ($italian ? 'Non sono riuscito a sintetizzare i passaggi del manuale.' : 'I could not summarize the manual passages.')
+            : $this->partialAnswer($run, $safe, $claims, $italian, $displayBlocks);
         $complete = false;
         $reason = 'verified_findings_fallback';
         $model = null;
@@ -529,10 +552,9 @@ final readonly class AgentVerifiedResearch
         }
         $stream = new VerifiedSynthesisStream($inputs,
             fn (string $text) => $this->masker->maskForDisplay($text, $context->locale),
-            function (string $text) use ($run, $context, $evidence, $claims) {
+            function (string $text) use ($run, $read, $claims) {
                 app(AgentRunControl::class)->ensureActive($run);
-                $safe = $this->access->current($run, $context, $evidence, allowDocumentExpansion: false);
-                if ($this->currentClaims($run->fresh(), $safe) !== $claims) throw new \DomainException('Evidence changed.');
+                if ($read($run->fresh())[1] !== $claims) throw new \DomainException('Evidence changed.');
                 $this->events->publish($run, 'synthesis.snapshot', data: ['text' => $text]);
             });
         try {
@@ -554,7 +576,7 @@ final readonly class AgentVerifiedResearch
                 if ($blocks !== [] && in_array($response->finishReason, ['stop', 'end_turn'], true)) {
                     if ($stream->rejected()) {
                         $partial = true;
-                        $missing = array_diff_key($claims, array_flip($stream->covered()));
+                        $missing = $manual ? [] : array_diff_key($claims, array_flip($stream->covered()));
                         foreach ($missing as $claim) {
                             $blocks[] = ['text' => $claim['text'], 'sources' => VerifiedAnswerPresentation::references([$claim])];
                         }
@@ -564,6 +586,9 @@ final readonly class AgentVerifiedResearch
                     $model = $response->model;
                     $complete = ! $partial && (! $this->explicitDocumentRequest($run)
                         || array_filter($claims, static fn ($claim) => isset($claim['document_id'])) !== []);
+                    if ($manual && AgentProjectManual::importedInvoiceCount($question) !== null && count($stream->covered()) !== count($claims)) {
+                        $complete = false;
+                    }
                     $reason = $complete ? null : 'verified_findings_partial';
                 }
             }
@@ -574,18 +599,17 @@ final readonly class AgentVerifiedResearch
         }
         // Recheck source permissions and exact quotes immediately before returning a final answer.
         app(AgentRunControl::class)->ensureActive($run);
-        $safe = $this->access->current($run, $context, $evidence, allowDocumentExpansion: false);
-        $current = $this->currentClaims($run->fresh(), $safe);
+        [$safe, $current] = $read($run->fresh());
         if ($current !== $claims) {
             $claims = $current;
             $displayBlocks = [];
-            $answer = $claims === [] ? '' : $this->partialAnswer($run, $safe, $claims, $italian, $displayBlocks);
+            $answer = $manual || $claims === [] ? '' : $this->partialAnswer($run, $safe, $claims, $italian, $displayBlocks);
             $complete = false;
             $reason = 'source_changed';
         }
         if ($answer === '') $answer = $italian ? 'Le fonti non sono più disponibili per la verifica.' : 'The sources are no longer available for verification.';
         return new AgentAnswer($answer, $context->locale, $complete ? 'complete' : 'partial', $this->citations($claims, $safe), $this->toolSources($claims, $safe),
-            $complete ? [] : [$reason], grounding: ['status' => $claims !== [] ? 'grounded' : 'limited', 'route' => self::STATE,
+            $complete ? [] : [$reason], grounding: ['status' => $claims !== [] ? 'grounded' : 'limited', 'route' => $manual ? AgentProjectManual::ROUTE : self::STATE,
                 'reason' => $reason, 'model' => $model, 'claims' => $claims, 'verified_blocks' => $displayBlocks,
                 'verified_objects' => $this->verifiedObjects($run, $safe, $claims), 'coverage_validation' => ['sufficient' => $complete,
                     'next_action' => $complete ? null : 'verification_unavailable']]);

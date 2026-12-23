@@ -224,7 +224,7 @@ MEMORY;
                 [
                     'model' => $model,
                     'temperature' => 0,
-                    ...$textSession && $correction === null && ($initialPlanning['verified_research'] ?? false) && ! isset($initialPlanning['project_manual'])
+                    ...$textSession && $correction === null && (($initialPlanning['verified_research'] ?? false) || $manual !== null)
                         ? ['reasoning' => ['effort' => 'none']] : [],
                     ...$correction === 'invalid_json' && $textSession ? ['max_tokens' => 8192, 'reasoning' => ['effort' => 'none']] : [],
                     ...($initialPlanning['two_call_search'] ?? false) && $correction === null ? ['cached_capabilities_only' => true] : [],

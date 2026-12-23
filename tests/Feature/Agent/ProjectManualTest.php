@@ -166,11 +166,13 @@ final class ProjectManualTest extends TestCase
         $this->assertNull($compact);
     }
 
+    #[TestWith(['quick'])]
+    #[TestWith(['midstream'])]
     #[TestWith(['overview'])]
     #[TestWith(['invoices'])]
     #[TestWith(['total'])]
     #[TestWith(['revoked'])]
-    public function test_chat_uses_the_first_inference_and_checks_coverage_before_publishing(string $scenario): void
+    public function test_chat_streams_only_reauthorized_manual_passages_and_skips_planning_for_simple_definitions(string $scenario): void
     {
         config(['queue.default' => 'redis', 'ai.default' => 'openrouter', 'ai.question_preprocessor.provider' => 'openrouter',
             'ai.providers.openrouter.key' => 'fixture', 'reasoning.enabled' => true, 'reasoning.selective_validation' => false,
@@ -178,13 +180,16 @@ final class ProjectManualTest extends TestCase
             'kb.investigation.enabled' => true]);
         Queue::fake();
         $actor = $this->actor();
-        $doc = $this->document('Team procedure', 'Open an intake before assigning a case.');
+        $quick = in_array($scenario, ['quick', 'midstream'], true);
+        $doc = $quick ? $this->document('ExampleStudio', 'ExampleStudio permette di creare immagini per cataloghi.')
+            : $this->document('Team procedure', 'Open an intake before assigning a case.');
         $this->document('Secret', 'Do not reveal this passage to the model.', restricted: true);
         foreach (range(1, 4) as $index) {
             $this->document('Fattura F-00'.$index, 'Fattura F-00'.$index.' del 28/11/2026. Totale 45 EUR.', imported: now()->subDays(5 - $index));
         }
         $this->compile();
         $question = match ($scenario) {
+            'quick', 'midstream' => 'A cosa serve ExampleStudio?',
             'invoices' => 'Quali sono le ultime tre fatture importate?',
             'total' => 'Qual è il totale fatturato a novembre?',
             default => 'Come funziona il progetto?',
@@ -194,8 +199,31 @@ final class ProjectManualTest extends TestCase
         $this->assertSame('ready', $snapshot['status'] ?? null);
         $this->assertNotNull(app(ProjectManualPrompt::class)->append(
             $snapshot, 'Interpreter', '{}', ['required' => [], 'properties' => []], 'openrouter', 'openai/gpt-4o-mini', false));
+        if ($quick) {
+            $manual = app(\App\Agent\AgentProjectManual::class);
+            foreach (['A cosa serve ExampleStudio e quanto costa?', 'A cosa serve AltroProdotto?', 'A cosa serve F-004?'] as $other) {
+                $this->assertNull($manual->overview($run, $snapshot, $other));
+            }
+        }
         $calls = [];
         $seen = [];
+        $ai = \Mockery::mock(\App\Ai\AiManager::class)->makePartial();
+        $ai->shouldReceive('chatWithHistory')->times(in_array($scenario, ['total', 'revoked'], true) ? 0 : 1)
+            ->andReturnUsing(function ($system, $messages, $options) use ($scenario, $actor, $doc) {
+                $this->assertStringNotContainsString('Do not reveal this passage', json_encode($messages));
+                if ($scenario === 'midstream') {
+                    KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
+                        'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
+                }
+                $draft = match ($scenario) {
+                    'invoices' => 'F-004, F-003 e F-002. [[F:1,2,3]]',
+                    'overview' => 'Apri la pratica prima di assegnarla. [[F:1]]',
+                    default => 'ExampleStudio crea immagini per cataloghi. [[F:1]]',
+                };
+                foreach (mb_str_split($draft, 4) as $delta) ($options['on_text_delta'])($delta);
+                return new \App\Ai\AiResponse($draft, 'fake', 'fake-agent', finishReason: 'stop');
+            });
+        $this->app->instance(\App\Ai\AiManager::class, $ai);
         Http::preventStrayRequests();
         Http::fake(['openrouter.ai/api/v1/chat/completions' => function (Request $request) use (&$calls, &$seen, $scenario, $question, $actor, $doc) {
             $calls[] = data_get($request->data(), 'response_format.json_schema.name');
@@ -220,20 +248,27 @@ final class ProjectManualTest extends TestCase
 
         app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
         $run->refresh();
-        $this->assertSame(['chat_question_understanding'], $calls, json_encode([$seen, data_get($run->result_json, 'question_understanding.failure_details')]));
+        $this->assertSame($quick ? [] : ['chat_question_understanding'], $calls, json_encode([$seen, data_get($run->result_json, 'question_understanding.failure_details')]));
         $this->assertSame(0, $run->toolExecutions()->count());
         if (in_array($scenario, ['total', 'revoked'], true)) {
             $this->assertNotSame('project_manual', data_get($run->result_json, 'response.grounding.route'));
             $this->assertSame('reassess', data_get($run->result_json, 'session_research.state'));
             return;
         }
+        if ($scenario === 'midstream') {
+            $this->assertSame(AgentRun::STATUS_PARTIAL, $run->status);
+            $this->assertSame([], data_get($run->result_json, 'response.citations'));
+            $this->assertFalse($run->events()->where('type', 'synthesis.snapshot')->exists());
+            return;
+        }
+        $this->assertTrue($run->events()->where('type', 'synthesis.snapshot')->exists(), $run->status.' '.$run->error_code);
         $this->assertSame(AgentRun::STATUS_COMPLETED, $run->status, json_encode([$seen, data_get($run->result_json, 'question_understanding')]));
         $this->assertSame('project_manual', data_get($run->result_json, 'response.grounding.route'));
         if ($scenario === 'invoices') {
             $this->assertSame(['Fattura F-004', 'Fattura F-003', 'Fattura F-002'], array_column($run->result_json['response']['citations'], 'title'));
         } else {
             $this->assertSame($doc->id, data_get($run->result_json, 'response.citations.0.document_id'));
-            $this->assertStringContainsString('Open an intake', data_get($run->result_json, 'response.answer'));
+            $this->assertStringContainsString($quick ? 'ExampleStudio crea' : 'Apri la pratica', data_get($run->result_json, 'response.answer'));
         }
     }
 

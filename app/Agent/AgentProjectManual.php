@@ -81,34 +81,50 @@ final readonly class AgentProjectManual
             return null;
         }
 
-        // The inference may select passages. The host writes the answer from
-        // the reauthorized originals and never uses generated claims here.
+        // Selection supplies evidence only. The shared composer owns the answer.
         $evidence = $this->evidence->empty();
-        $citations = $claims = $body = [];
         foreach ($selected as $id) {
             $entry = $entries[$id];
-            $documentId = $entry['document_id'];
             $text = $this->masker->maskString($entry['text']);
-            $hash = hash('sha256', $text);
             $source = $this->masker->maskArray(array_intersect_key($entry, array_flip(['document_id', 'source_path', 'title', 'slug', 'project_key'])));
-            $chunk = ['chunk_id' => $entry['chunk_id'], 'heading' => $this->masker->maskString($entry['heading']), 'evidence_hash' => $hash];
-            $claim = ['kind' => 'source_excerpt', 'text' => $text, 'quote' => $text, 'document_id' => $documentId, 'evidence_hash' => $hash];
-            $evidence->addDocument([...$source, 'origin' => 'primary', 'evidence' => [[...$chunk, 'content' => $text]]]);
-            $citations[$documentId] ??= [...$source, 'chunks' => [], 'claims' => []];
-            $citations[$documentId]['chunks'][] = [...$chunk, 'snippet' => $text];
-            $citations[$documentId]['claims'][] = [...$claim, 'business_claim_approved' => false];
-            $claims[] = $claim;
-            $literal = addcslashes(htmlspecialchars($text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), '\\`*_{}[]()#+!|');
-            $body[] = '> '.str_replace("\n", "\n> ", $literal);
+            $chunk = ['chunk_id' => $entry['chunk_id'], 'heading' => $this->masker->maskString($entry['heading']),
+                'evidence_hash' => hash('sha256', $text), 'content' => $text];
+            $evidence->addDocument([...$source, 'origin' => 'primary', 'evidence' => [$chunk]]);
         }
 
-        $answer = new AgentAnswer(implode("\n\n", $body), $understanding->language ?? $context->locale, 'complete', array_values($citations), [],
-            grounding: ['status' => 'grounded', 'route' => self::ROUTE, 'inference_requests' => 1,
-                'claims' => $claims, 'coverage_validation' => ['sufficient' => true, 'status' => 'source_selection', 'tasks' => [[
-                    'question' => $question, 'status' => 'satisfied', 'next_action' => null, 'source_document_ids' => array_keys($citations),
-                ]]]]);
+        return new AgentLoopOutcome('answer', $evidence, [], self::ROUTE);
+    }
 
-        return new AgentLoopOutcome('answer', $evidence, [], self::ROUTE, $answer);
+    /** Only first-turn, single-subject definitions with matching manual passages. */
+    public function overview(AgentRun $run, array $manual, string $question): ?QuestionUnderstanding
+    {
+        if (! preg_match("/^(a cosa serve|che cos['’]è|cos['’]è|what is) +([\p{L}][\p{L}0-9-]{2,60})[?!.]?$/iuD", trim($question), $match)
+            || ! $run->usesSessionEvidence() || ! isset($run->input_json['user_message_id'])
+            || $run->conversation?->messages()->where('role', 'user')->where('id', '<', $run->input_json['user_message_id'])->exists() !== false) {
+            return null;
+        }
+        $topic = $match[2];
+        $name = '/(?<![\pL\d])'.preg_quote($topic, '/').'(?![\pL\d])/iu';
+        $scores = [];
+        foreach ([...$manual['core'], ...$manual['recent']] as $entry) {
+            $body = $entry['text'];
+            $inText = preg_match($name, $body);
+            if (! $inText && ! preg_match($name, $entry['title'].' '.$entry['heading'])) {
+                continue;
+            }
+            $purpose = preg_match('/\b(serve|permette|consente|aiuta|creare|generare|realizzare|produrre|piattaforma|strumento|software|allows|helps|enables|platform|create|generate)\b/iu', $body);
+            if (! $purpose && ! $inText) {
+                continue;
+            }
+            $scores[$entry['id']] = 4 * $purpose + 2 * $inText + (int) ($entry['category'] === 'overview');
+        }
+        if (! $scores || max($scores) < 4) {
+            return null;
+        }
+        arsort($scores);
+        return new QuestionUnderstanding(strtolower($match[1]) === 'what is' ? 'en' : 'it', $question, [$question], [], false,
+            focus: ['topic' => $topic, 'aspect' => 'overview', 'identifiers' => []],
+            action: QuestionAction::Research, requiresResearch: true, manualSelection: array_slice(array_keys($scores), 0, 5));
     }
 
     /** Only explicitly imported invoices have collection coverage in the manual. */

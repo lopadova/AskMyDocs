@@ -139,8 +139,15 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
                     $consoleContinuation => app(AgentContextGenerator::class)->generate($run, $context, $turnContext),
                     default => $this->loop->run($run, $context, $turnContext),
                 };
-                if ($outcome->answer !== null) {
-                    $saved = $this->finalize($run, AgentRun::STATUS_COMPLETED, $outcome, $outcome->answer);
+                if ($outcome->answer !== null || $outcome->stopReason === AgentProjectManual::ROUTE) {
+                    $answer = $outcome->answer;
+                    if ($answer === null) {
+                        $this->events->publish($run, 'synthesis.started', 'synthesis.started');
+                        $answer = $diagnostics->measure($run, 'synthesis.execute',
+                            fn () => app(AgentVerifiedResearch::class)->compose($run, $context, $outcome));
+                    }
+                    $partial = $outcome->stopReason === AgentProjectManual::ROUTE && $answer->completeness === 'partial';
+                    $saved = $this->finalize($run, $partial ? AgentRun::STATUS_PARTIAL : AgentRun::STATUS_COMPLETED, $outcome, $answer);
                     $diagnostics->end($run, $executionSpan, $saved ? 'completed' : $run->fresh()->status,
                         ['operation' => $outcome->stopReason]);
                     return;

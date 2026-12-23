@@ -120,7 +120,11 @@ final readonly class AgentLoop
             if (($manual['status'] ?? null) === 'ready') {
                 $initialPlanning = [...($initialPlanning ?? []), 'project_manual' => $manual];
             }
-            $understanding = $this->diagnostics->measure($run, $initialPlanning === null ? 'question.interpretation' : 'question.initial_plan',
+            $overview = isset($initialPlanning['project_manual'])
+                ? $this->diagnostics->measure($run, 'question.manual_overview',
+                    fn () => app(AgentProjectManual::class)->overview($run, $manual, $question))
+                : null;
+            $understanding = $overview ?? $this->diagnostics->measure($run, $initialPlanning === null ? 'question.interpretation' : 'question.initial_plan',
                 fn () => app(\App\Services\Chat\ChatTurnInterpreter::class)->prepare($question, $context->projectKey,
                     $filters, $turnContext, $user instanceof User ? $user : null, $memory->runOwner($run), $memory->runTurn($run), $capabilitySnapshot,
                     initialPlanning: $initialPlanning, textSession: $sessionEvidence),
