@@ -107,6 +107,13 @@ final readonly class AgentLoop
 
         $understanding = is_array(data_get($run->result_json, 'question_understanding'))
             ? \App\Services\Chat\QuestionUnderstanding::fromArray(data_get($run->result_json, 'question_understanding')) : null;
+        if ($sessionEvidence && ! $retrieved && ! $completed && $understanding === null
+            && ($kind = AgentCatalogInventory::resolve($run, $question)) !== null) {
+            $this->control->ensureActive($run);
+            $inventory = $this->diagnostics->measure($run, 'kb.catalog_inventory',
+                fn () => app(AgentCatalogInventory::class)->answer($run, $context, $budget, $kind));
+            if ($inventory !== null) return $inventory;
+        }
         if ($sessionEvidence && ! $retrieved && ! $evidence->hasEvidence() && ! isset($run->result_json['session_context_gap'])) {
             $evidence->import($this->diagnostics->measure($run, 'context.session_evidence',
                 fn () => app(AgentSessionEvidence::class)->load($run, $context)));

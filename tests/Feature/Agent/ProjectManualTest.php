@@ -275,6 +275,51 @@ final class ProjectManualTest extends TestCase
         }
     }
 
+    public function test_catalog_follow_up_counts_distinct_visible_products_without_another_search(): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        $actor = $this->actor();
+        $this->document('example-studio-presentazione-prodotto', 'Example Studio');
+        $this->document('Scheda prodotto Example Studio', 'A duplicate');
+        $this->document('Orbit product overview', 'Another product');
+        $this->document('Guida commerciale', 'General introduction');
+        $this->document('Hidden product overview', 'Restricted', restricted: true);
+        $this->document('Foreign product overview', 'Foreign', tenant: 'external');
+        $run = $this->runFor($actor, 'A cosa serve Example Studio?');
+        $run->conversation->messages()->create(['role' => 'assistant', 'content' => 'Example Studio']);
+        $next = $run->conversation->messages()->create(['role' => 'user', 'content' => 'quanti software abbiamo a disposizione?']);
+        $run->forceFill(['input_json' => [...$run->input_json, 'question' => $next->content, 'user_message_id' => $next->id]])->save();
+        app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $run->refresh();
+        $this->assertSame(AgentRun::STATUS_COMPLETED, $run->status, $run->error_code ?? '');
+        $answer = $run->result_json['response'];
+        $this->assertSame(2, $answer['grounding']['aggregation']['count']);
+        $this->assertCount(2, $answer['citations']);
+        $this->assertStringContainsString('Example Studio una sola volta', $answer['answer']);
+        $this->assertStringContainsString('Orbit', $answer['answer']);
+        $this->assertStringNotContainsString('Hidden', json_encode($answer));
+        $this->assertStringNotContainsString('Foreign', json_encode($answer));
+        $this->assertSame(3, $run->events()->where('type', 'synthesis.snapshot')->count());
+        $this->assertSame(0, $run->toolExecutions()->count());
+        $follow = $run->conversation->messages()->create(['role' => 'user', 'content' => 'quali sono?']);
+        $run->input_json = [...$run->input_json, 'user_message_id' => $follow->id];
+        $this->assertSame('products', \App\Agent\AgentCatalogInventory::resolve($run, $follow->content));
+        Http::assertNothingSent();
+    }
+
+    public function test_inventory_never_converts_live_or_qualified_requests_to_document_counts(): void
+    {
+        foreach (['quali licenze sono attive?', 'quanti prodotti abbiamo in magazzino?', 'quanti software abbiamo nel team oggi?',
+            'quanti moduli ha Example Studio?', 'quanti software abbiamo e quanto costano?', 'quanti clienti abbiamo?'] as $question) {
+            $this->assertNull(\App\Agent\AgentCatalogInventory::intent($question));
+        }
+        $this->assertSame('documents', \App\Agent\AgentCatalogInventory::intent('How many documents do we have?'));
+        $this->assertSame('manuals', \App\Agent\AgentCatalogInventory::intent('Elenca i manuali'));
+        $this->assertSame('modules', \App\Agent\AgentCatalogInventory::intent('Quali moduli sono disponibili?'));
+        $this->assertNull(\App\Agent\AgentCatalogInventory::identity('manuale-istruzioni-example', 'products'));
+    }
+
     private function actor(): User
     {
         $actor = User::create(['name' => 'Reader', 'email' => 'manual-reader@example.test', 'password' => 'password']);

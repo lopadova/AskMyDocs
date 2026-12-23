@@ -146,7 +146,7 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
                         $answer = $diagnostics->measure($run, 'synthesis.execute',
                             fn () => app(AgentVerifiedResearch::class)->compose($run, $context, $outcome));
                     }
-                    $partial = $outcome->stopReason === AgentProjectManual::ROUTE && $answer->completeness === 'partial';
+                    $partial = in_array($outcome->stopReason, [AgentProjectManual::ROUTE, AgentCatalogInventory::ROUTE], true) && $answer->completeness === 'partial';
                     $saved = $this->finalize($run, $partial ? AgentRun::STATUS_PARTIAL : AgentRun::STATUS_COMPLETED, $outcome, $answer);
                     $diagnostics->end($run, $executionSpan, $saved ? 'completed' : $run->fresh()->status,
                         ['operation' => $outcome->stopReason]);
