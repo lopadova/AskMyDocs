@@ -499,6 +499,7 @@ final readonly class AgentVerifiedResearch
         $candidate->result_json = [...($run->result_json ?? []), ...$state];
         $safe = $this->access->current($candidate, $context, $evidence->jsonSerialize(), allowDocumentExpansion: false);
         if ($this->currentClaims($candidate, $safe) !== $prior['claims']) return null;
+        if ($mode === 'reply' && ! VerifiedFollowUp::sameThread($prior['claims'], $safe, $prior['identifiers'])) return null;
 
         app(AgentRunControl::class)->ensureActive($run);
         $saved = DB::transaction(function () use ($run, $state) {

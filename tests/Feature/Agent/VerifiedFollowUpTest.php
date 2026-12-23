@@ -117,7 +117,7 @@ final class VerifiedFollowUpTest extends TestCase
         $this->assertNull(VerifiedFollowUp::mode('Cosa devo rispondere al cliente?', $intent));
     }
 
-    public function test_only_the_same_project_and_a_single_document_can_support_a_draft(): void
+    public function test_only_the_same_project_and_documentary_claims_can_support_a_draft(): void
     {
         [$run, $prior] = $this->fixture();
         $this->assertNotNull(VerifiedFollowUp::previous($run, 'reply', null));
@@ -125,9 +125,29 @@ final class VerifiedFollowUpTest extends TestCase
         $this->assertNull(VerifiedFollowUp::previous($run, 'reply', null));
         $run->project_key = 'support';
         $state = $prior->result_json;
-        $state['response']['grounding']['claims'][1]['document_id']++;
+        $state['response']['grounding']['claims'][1]['tool_execution_id'] = 42;
         $prior->forceFill(['result_json' => $state])->save();
         $this->assertNull(VerifiedFollowUp::previous($run, 'reply', null));
+    }
+
+    public function test_linked_reply_requires_both_case_identifiers_and_a_shared_quote(): void
+    {
+        $quote = 'Bitte senden Sie mir ein neues Etikett.';
+        $claims = [
+            ['document_id' => 1, 'evidence_hash' => 'a', 'quote' => $quote],
+            ['document_id' => 2, 'evidence_hash' => 'b', 'quote' => 'Please check the country.'],
+        ];
+        $safe = ['documents' => [
+            ['document_id' => 1, 'evidence' => [['evidence_hash' => 'a', 'content' => 'QA1234 ORD42 '.$quote]]],
+            ['document_id' => 2, 'evidence' => [['evidence_hash' => 'b', 'content' => 'Please check the country. QA1234 ORD42 '.$quote]]],
+        ]];
+        $ids = ['QA1234', 'ORD42'];
+        $this->assertTrue(VerifiedFollowUp::sameThread($claims, $safe, $ids));
+        $this->assertFalse(VerifiedFollowUp::sameThread($claims, $safe, []));
+        $safe['documents'][1]['evidence'][0]['content'] = 'QA1234 ORD421 '.$quote;
+        $this->assertFalse(VerifiedFollowUp::sameThread($claims, $safe, $ids));
+        $safe['documents'][1]['evidence'][0]['content'] = 'QA1234 ORD42 unrelated';
+        $this->assertFalse(VerifiedFollowUp::sameThread($claims, $safe, $ids));
     }
 
     public function test_deleted_chunk_cannot_be_replayed_from_session_snapshot(): void
