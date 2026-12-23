@@ -7,6 +7,18 @@ namespace App\Agent;
 /** Bind display references to the claims that actually passed verification. */
 final class VerifiedAnswerPresentation
 {
+    /** Decide how to finish an already supported, incomplete mixed-source answer. */
+    public static function repairMode(array $proof, array $blocks): string
+    {
+        if (! ($proof['comparison_coverage'] ?? false)) return 'rewrite';
+        if ($proof['exhausted'] ?? false) return 'seek_evidence';
+        if ($blocks === [] || count($blocks) >= 8) return 'rewrite';
+        foreach ($blocks as $block) {
+            if (empty($block['sources'])) return 'rewrite';
+        }
+        return 'append';
+    }
+
     public static function references(array $claims): array
     {
         $references = [];
