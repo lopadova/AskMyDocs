@@ -114,6 +114,22 @@ final class Decisions
         return $this->model->decideIndependently($state->data, $this->questions);
     }
 
+    /** Split independent checks at the provider limit, keeping the same sanitized state. */
+    public function independentBatches(): array
+    {
+        $parts = [];
+        foreach (array_chunk($this->questions, 10, true) as $questions) {
+            $part = clone $this;
+            $part->questions = $questions;
+            $state = $part->validatedState();
+            $parts[] = $part;
+        }
+        if (count($parts) === 2 && $this->model instanceof Models\JevDecisionModel) {
+            return $this->model->parallel($state->data, array_map(static fn (self $part) => $part->questions, $parts));
+        }
+        return array_map(static fn (self $part) => $part->decideIndependently(), $parts);
+    }
+
     private function validatedState(): DecisionState
     {
         if ($this->questions === [] || $this->state === []) {

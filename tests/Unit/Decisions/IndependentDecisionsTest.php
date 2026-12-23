@@ -9,6 +9,28 @@ use Tests\TestCase;
 
 class IndependentDecisionsTest extends TestCase
 {
+    public function test_parallel_batches_isolate_failure_and_keep_the_original_threshold(): void
+    {
+        config(['ai.providers.openrouter.key' => 'test']);
+        Http::preventStrayRequests();
+        Http::fake(function ($request) {
+            $questions = $request['questions'];
+            if (isset($questions['item_10'])) return Http::response([], 503);
+            return Http::response(['model' => 'test', 'answers' => array_fill_keys(array_keys($questions), ['type' => 'noul', 'noul' => .79])]);
+        });
+        $check = Decisions::using(singleAttempt: true)->withState(['text' => 'Evidence']);
+        for ($i = 0; $i < 12; $i++) {
+            $check = $check->yesNo('item_'.$i, 'Supported?', ['true' => 'Yes', 'false' => 'No']);
+        }
+        [$first, $second] = $check->independentBatches();
+        $this->assertCount(10, $first->answers);
+        $this->assertSame(.79, $first->answers['item_0']['probability_true']);
+        $this->assertInstanceOf(DecisionException::class, $second);
+        Http::assertSentCount(2);
+        $this->expectException(DecisionException::class);
+        $first->toBool('item_0', .8);
+    }
+
     private function request(): Decisions
     {
         config(['ai.providers.openrouter.key' => 'test']);

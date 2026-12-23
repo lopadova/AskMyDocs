@@ -10,6 +10,8 @@ use App\Decisions\IndependentDecisionModel;
 use App\Decisions\DecisionResult;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -28,13 +30,12 @@ final class JevDecisionModel implements IndependentDecisionModel
         return $this->request($state, $questions, true);
     }
 
-    private function request(array $state, array $questions, bool $independent): DecisionResult
+    private function connection(): array
     {
         $key = app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key');
         if (! is_string($key) || $key === '') {
             throw new DecisionException('OpenRouter API key is not configured.');
         }
-        $started = microtime(true);
         $timeout = (int) config("decisions.models.{$this->profile}.timeout", 15);
         $context = app(\App\Ai\AgentChatModelScope::class)->context();
         $remaining = $context === null ? null : app(\App\Agent\AgentRunDeadline::class)->activeRemaining($context);
@@ -42,6 +43,41 @@ final class JevDecisionModel implements IndependentDecisionModel
             if ($remaining < 3) throw new DecisionException('Decision skipped at worker deadline.');
             $timeout = min($timeout, max(1, (int) floor($remaining - 2)));
         }
+        return [$key, $timeout, $remaining];
+    }
+
+    /** @return array<int,DecisionResult|Throwable> One isolated outcome per validated batch. */
+    public function parallel(array $state, array $batches): array
+    {
+        if (! $this->singleAttempt || count($batches) !== 2) throw new DecisionException('Expected two single-attempt requests.');
+        [$key, $timeout] = $this->connection();
+        $started = microtime(true);
+        $responses = Http::pool(function (Pool $pool) use ($key, $timeout, $state, $batches) {
+            foreach ($batches as $index => $questions) {
+                $pool->as((string) $index)->withToken($key)->acceptJson()->timeout($timeout)
+                    ->post('https://openrouter.ai/api/alpha/decisions', [
+                        'model' => config("decisions.models.{$this->profile}.model"),
+                        'state' => $state, 'questions' => $questions,
+                    ]);
+            }
+        }, 2);
+        $results = [];
+        foreach ($batches as $index => $questions) {
+            try {
+                $response = $responses[$index] ?? null;
+                if (! $response instanceof Response) throw new DecisionException('Decision provider is unavailable.');
+                $results[] = $this->parse($response, $questions, true, $started);
+            } catch (Throwable $error) {
+                $results[] = $error;
+            }
+        }
+        return $results;
+    }
+
+    private function request(array $state, array $questions, bool $independent): DecisionResult
+    {
+        [$key, $timeout, $remaining] = $this->connection();
+        $started = microtime(true);
         try {
             $response = Http::withToken($key)
                 ->acceptJson()
@@ -59,6 +95,11 @@ final class JevDecisionModel implements IndependentDecisionModel
         } catch (Throwable $exception) {
             throw new DecisionException('Decision provider is unavailable.', previous: $exception);
         }
+        return $this->parse($response, $questions, $independent, $started);
+    }
+
+    private function parse(Response $response, array $questions, bool $independent, float $started): DecisionResult
+    {
         if (! $response->successful()) {
             throw new DecisionException('Decision provider returned HTTP '.$response->status().'.', $response->status());
         }
