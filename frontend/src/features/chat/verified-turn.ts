@@ -77,7 +77,9 @@ export function visibleUpdates(updates: RenderableMessage[]) {
 
 export function synthesisStatus(type: string | undefined, italian: boolean) {
     switch (type) {
+        case 'research.reviewing':
         case 'synthesis.reviewing': return italian ? 'Ricontrollo la corrispondenza' : 'Reviewing correspondence';
+        case 'synthesis.snapshot':
         case 'synthesis.writing': return italian ? 'Preparo la risposta' : 'Writing the answer';
         case 'synthesis.verifying': return italian ? 'Verifico dati e citazioni' : 'Checking facts and citations';
         case 'synthesis.repairing': return italian ? 'Completo la risposta' : 'Refining the answer';

@@ -1,3 +1,4 @@
+import { Markdown } from '../../lib/markdown';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, PanelRight } from 'lucide-react';
 import { ConversationDetails } from './ConversationDetails';
@@ -394,6 +395,14 @@ export function MessageThread({
                             </AgentActivityBar>
                         );
 
+                        // A snapshot replaces prior text. It never becomes a second persisted assistant turn.
+                        const latest = events.at(-1);
+                        const snapshot = runActive && !hasFinalAnswer && latest?.type === 'synthesis.snapshot'
+                            && typeof latest.data.text === 'string' ? latest.data.text : '';
+                        const streamBody = snapshot && <div className="chat-verified-turn" data-testid="synthesis-stream">
+                            <header><strong role="status">{italian ? 'Sto scrivendo la risposta…' : 'Writing the answer…'}</strong></header>
+                            <Markdown source={snapshot} project={projectKey ?? undefined} variant="answer" />
+                        </div>;
                         const renderUpdates = (expanded: boolean) => turn && turn.updates.length > 0 && (
                             <div className="chat-verified-turn" data-testid={`verified-turn-${turn.runId}`}>
                                 {!expanded && <header><strong>{italian ? 'Risposta in preparazione' : 'Answer in progress'}</strong>
@@ -439,10 +448,11 @@ export function MessageThread({
                                         {renderUpdates(true)}
                                     </details>
                                 )}
-                                {grouped ? renderUpdates(false) : m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
+                                {grouped ? (streamBody || renderUpdates(false)) : m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
                                     ? withHistory(renderMessage) : renderMessage()}
                                 {m.role === 'user' && !hasFinalAnswer && orders}
                                 {showUnderQuestion && withHistory((information) => renderRibbon(hasFinalAnswer ? undefined : information))}
+                                {m.role === 'user' && !turn?.updates.length && streamBody}
                                 {m.role === 'user' && !showUnderQuestion && !hasFinalAnswer && activity.length > 0
                                     && withHistory((information) => <div className="agent-research-history-only">{information}</div>)}
                             </Fragment>

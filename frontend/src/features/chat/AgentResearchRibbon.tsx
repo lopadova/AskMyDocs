@@ -234,7 +234,7 @@ function researchStatus(
 ): string {
     if (state !== 'active') return activityStage(events.at(-1), state, locale).title;
     const phase = events.at(-1)?.type;
-    if (phase?.startsWith('synthesis.') && phase !== 'synthesis.started') return synthesisStatus(phase, locale === 'it');
+    if (phase === 'research.reviewing' || (phase?.startsWith('synthesis.') && phase !== 'synthesis.started')) return synthesisStatus(phase, locale === 'it');
     const calls = pendingCalls(events);
     const names = [...new Set(calls.map((call) => {
         const name = typeof call.data.mcp_server_name === 'string' ? call.data.mcp_server_name : toolNameFor(call);

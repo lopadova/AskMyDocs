@@ -30,6 +30,25 @@ function renderConversation(messages: Message[], width: number, onOpenSource = v
 }
 
 describe('Verified conversation presentation', () => {
+    it('streams one live answer for this turn only and replaces it on finalization', () => {
+        const client = new QueryClient();
+        const tree = (rows: Message[], text: string) => <QueryClientProvider client={client}>
+            <MessageThread conversationId={11} messages={rows} sdkStatus="streaming" activeAgentRunId={run}
+                agentEvents={[run, 'another-run'].map((run_id, i) => ({ run_id, conversation_id: 11,
+                    type: 'synthesis.snapshot', phase: 'synthesis', sequence: 10, locale: 'en', message_key: null,
+                    data: { text: i ? 'Unrelated' : text }, message: null, progress: null, can_cancel: true, message_params: {}, created_at: null }))} />
+        </QueryClientProvider>;
+        Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+        const view = render(tree([user], 'First paragraph.'));
+        expect(screen.getByTestId('synthesis-stream')).toHaveTextContent('First paragraph.');
+        view.rerender(tree([user, first], 'First paragraph. Second paragraph.'));
+        expect(screen.getByTestId('synthesis-stream')).toHaveTextContent('First paragraph. Second paragraph.');
+        expect(screen.queryByText('Unrelated')).not.toBeInTheDocument();
+        view.rerender(tree([user, first, final], 'Old text'));
+        expect(screen.queryByTestId('synthesis-stream')).not.toBeInTheDocument();
+        expect(screen.getByText('Your order has shipped.')).toBeVisible();
+    });
+
     it('replaces findings with a supported provisional answer and retains later evidence', () => {
         const draft = msg(5, 'assistant', final.content, { ...final.metadata!, session_interim: true,
             grounding: { ...final.metadata!.grounding!, reason: 'verified_draft' } });
