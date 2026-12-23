@@ -21,6 +21,24 @@ final class GescatDocumentFactsTest extends TestCase
         $this->assertNull($facts->find($question, 'Report', $row));
     }
 
+    public function test_report_comparison_uses_the_two_exact_verified_records(): void
+    {
+        $header = 'Pcode Causale Ordine Data ordine Nome cliente Pagamento Nota credito Rimborso Totale NC Totale NC euro Rientrati';
+        $row = 'RU123 Altro U456 02/10/2026 Example Customer Stripe 74756/UC SI € 185,00 € 185,00 1';
+        $question = 'Confronta Resi giornalieri confermati RU123 ordine U456.';
+        $facts = new GescatDocumentFacts;
+        $report = $facts->find($question, 'Report', "$header $row", includeReportFields: true)['report_fields'];
+        $claims = [
+            ['verification' => 'literal_record_fields', 'record_fields' => ['reso_codice' => 'RU123', 'reso_descr' => 'Altro', 'reso_prezzotot' => '185.00', 'valuta_codice' => 'EUR']],
+            ['verification' => 'literal_record_fields', 'record_fields' => ['ord_codiceweb' => 'U456', 'ord_totale_finale' => 370, 'valute_codice' => 'EUR']],
+        ];
+        $this->assertSame('Tra report e reso attuale coincidono: causale, valuta, importo del reso. Il totale dell’ordine è distinto da quello del reso.', $facts->compareReport($report, $claims));
+        $claims[0]['record_fields']['reso_descr'] = 'Prodotto fallato';
+        $this->assertStringContainsString('Emergono differenze per: causale.', $facts->compareReport($report, $claims));
+        $claims[1]['record_fields']['ord_codiceweb'] = 'U457';
+        $this->assertNull($facts->compareReport($report, $claims));
+    }
+
     public function test_report_distinguishes_original_currency_and_euro_equivalent(): void
     {
         $header = 'Pcode Causale Ordine Data ordine Nome cliente Pagamento Nota credito Rimborso Totale NC Totale NC euro Rientrati';

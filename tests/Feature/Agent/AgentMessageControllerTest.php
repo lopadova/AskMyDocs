@@ -483,11 +483,12 @@ final class AgentMessageControllerTest extends TestCase
             'a rejected translation retains only its independently relevant literal excerpt' => [false, false, true, true, false, true, false, false, false, false, true],
             'a rejected translation retains a shorter repaired excerpt from long correspondence' => [false, false, true, true, false, true, false, false, false, false, true, true],
             'a rejected literal relevance decision selects only exact independently relevant source words' => [false, false, true, true, false, true, false, false, false, false, true, true, true],
+            'a supported multi-block draft can recover from a global rejection' => [false, false, true, false, false, false, false, false, false, false, false, false, false, true],
         ];
     }
 
     #[DataProvider('verifiedResearchFinalAnswers')]
-    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false, bool $longLiteralDocument = false, bool $fallbackLiteralDocument = false): void
+    public function test_progressive_documentary_chat_reviews_findings_before_display_and_composes_from_chat_history(bool $concurrent, bool $unsupportedAnswer, bool $caseSpecific = false, bool $missedFact = false, bool $mergedCurrent = false, bool $reportedCurrent = false, bool $repairAnswer = false, bool $repairDocument = false, bool $maxFindings = false, bool $repairPartial = false, bool $literalDocument = false, bool $longLiteralDocument = false, bool $fallbackLiteralDocument = false, bool $verifyByBlocks = false): void
     {
         Queue::fake();
         config(['agent.concurrent_session' => $concurrent, 'agent.waves.enabled' => true, 'agent.verified_research.enabled' => true,
@@ -526,11 +527,14 @@ final class AgentMessageControllerTest extends TestCase
         $this->app->instance(ChatRetrievalService::class, $search);
         $rejected = [];
         Http::preventStrayRequests();
-        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $literalExcerpt, $fallbackLiteralDocument) {
+        Http::fake(function ($request) use (&$rejected, $payment, $unsupportedAnswer, $repairAnswer, $repairPartial, $facts, $literalDocument, $literalExcerpt, $fallbackLiteralDocument, $verifyByBlocks) {
             $answers = [];
             foreach ($request['questions'] as $key => $criterion) {
                 if ($criterion['type'] === 'noul') {
-                    $probability = $key === 'supported' && ($unsupportedAnswer || ($repairAnswer && str_contains(data_get($request->data(), 'state.answer', ''), 'rimborso è integrale'))) ? .01 : .99;
+                    $probability = $key === 'supported' && ($verifyByBlocks || $unsupportedAnswer || ($repairAnswer && str_contains(data_get($request->data(), 'state.answer', ''), 'rimborso è integrale'))) ? .01 : .99;
+                    if (str_starts_with($key, 'block_') && str_contains((string) data_get($request->data(), 'state.blocks.'.substr($key, 6)), 'rimborso è integrale')) {
+                        $probability = .01;
+                    }
                     if (str_starts_with($key, 'fact_')) {
                         $index = (int) substr($key, 5);
                         $claim = data_get($request->data(), 'state.candidates.'.$index);
@@ -675,6 +679,7 @@ final class AgentMessageControllerTest extends TestCase
             Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0']));
         }
         if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
+        if ($verifyByBlocks) Http::assertSent(fn ($request) => isset($request['questions']['block_0'], $request['questions']['block_1'], $request['questions']['coherent']));
         if ($maxFindings) {
             Http::assertSent(fn ($request) => isset($request['questions']['fact_5'], $request['questions']['relevance_5'])
                 && count($request['questions']) === 2);

@@ -492,7 +492,7 @@ final readonly class AgentVerifiedResearch
         foreach ($facts as $index => $fact) {
             $messages[] = ['role' => 'assistant', 'content' => 'Verified finding '.($index + 1).': '.$fact];
         }
-        $messages[] = ['role' => 'user', 'content' => 'Now answer the original user question in '.$context->locale.'. Use the verified findings, with relevant prior conversation as context. Begin with the direct answer to the main question. If the evidence is limited, a few short sentences are enough. Cover each requested detail once. When stating a limitation, check it against the facts you do report; never say a field or data source is unavailable if an included finding came from it. Identify which facts come from current records and which from correspondence when the question asks about both. Use a table only to compare multiple records or several genuinely distinct facts; otherwise give concise prose or bullets. Group requested categories with no verified information into one sentence instead of repeating empty headings. Choose either concise prose or a table for the requested facts. Do not list the same facts in a lead paragraph, table, and conclusion. If a table is necessary, the opening should contain only the answer or judgment that the table supports. Use ordinary user-facing language; avoid internal field names, English labels such as finding in non-English answers, and technical metadata unless explicitly requested. Distinguish requests, promises, completed events and current records. A sender-side payment confirmation or value date establishes what the confirmation reports, but does not independently prove receipt or available funds in the beneficiary account. Distinguish return approval from refund execution and dispatch from receipt. A shipped order and a carrier-reported delivery can coexist; do not describe them as contradictory without evidence. Do not treat a record attribute, flag or temporal coincidence as the cause of an obstacle or event unless a verified finding establishes that causal relationship. Include only facts and personal details needed for the requested task. For a payment or refund status, give the amount, date and status when supported; omit names, banking details and unrelated shipping status unless requested or needed to disambiguate. When the user asks for an operational judgment or next step, make the judgment explicit and explain which verified facts justify it. If suggesting what to tell a customer, every asserted fact in that suggested message must also be verified. Do not say a request or practice is pending or being processed unless its status is verified. Identify any specific condition that remains unproved; do not claim formal closure, approval or policy without a finding. Keep record types and reference codes distinct; a shipment/order status never establishes a complaint or return status. Square-bracket record labels identify the retrieved record type; render it naturally in the answer. Do not substitute values between entities or events. Never attach an order registration date to an email or a purchase payment amount to a separate bank transfer or refund. Give a date or amount only with the exact event for which a finding establishes it. Omit dates and details that were not supplied in a verified finding. When proof of an event is genuinely missing, explain only that you could not verify the specific event in the available findings. A finding extracted from email establishes that the email reports it. It does not establish that the API lacks the same field. Never assert a field is exclusive to a source or absent from another record unless a verified finding explicitly establishes that exclusion or absence. When the evidence does not establish absence, report the facts and their verified source without speculating about other sources. State only the specific unanswered detail once; never repeat the original question as an outstanding task.'];
+        $messages[] = ['role' => 'user', 'content' => 'Now answer the original user question in '.$context->locale.'. Use the verified findings, with relevant prior conversation as context. Begin with the direct answer to the main question. If the evidence is limited, a few short sentences are enough. Cover each requested detail once. When stating a limitation, check it against the facts you do report; never say a field or data source is unavailable if an included finding came from it. Identify which facts come from current records and which from correspondence when the question asks about both. When asked to compare sources, explicitly state whether verified values for the same requested field agree or differ; do not silently omit a verified current value. Use a table only to compare multiple records or several genuinely distinct facts; otherwise give concise prose or bullets. Group requested categories with no verified information into one sentence instead of repeating empty headings. Choose either concise prose or a table for the requested facts. Do not list the same facts in a lead paragraph, table, and conclusion. If a table is necessary, the opening should contain only the answer or judgment that the table supports. Use ordinary user-facing language; avoid internal field names, English labels such as finding in non-English answers, and technical metadata unless explicitly requested. Distinguish requests, promises, completed events and current records. A sender-side payment confirmation or value date establishes what the confirmation reports, but does not independently prove receipt or available funds in the beneficiary account. Distinguish return approval from refund execution and dispatch from receipt. A shipped order and a carrier-reported delivery can coexist; do not describe them as contradictory without evidence. Do not treat a record attribute, flag or temporal coincidence as the cause of an obstacle or event unless a verified finding establishes that causal relationship. Include only facts and personal details needed for the requested task. For a payment or refund status, give the amount, date and status when supported; omit names, banking details and unrelated shipping status unless requested or needed to disambiguate. When the user asks for an operational judgment or next step, make the judgment explicit and explain which verified facts justify it. If suggesting what to tell a customer, every asserted fact in that suggested message must also be verified. Do not say a request or practice is pending or being processed unless its status is verified. Identify any specific condition that remains unproved; do not claim formal closure, approval or policy without a finding. Keep record types and reference codes distinct; a shipment/order status never establishes a complaint or return status. Square-bracket record labels identify the retrieved record type; render it naturally in the answer. Do not substitute values between entities or events. Never attach an order registration date to an email or a purchase payment amount to a separate bank transfer or refund. Give a date or amount only with the exact event for which a finding establishes it. Omit dates and details that were not supplied in a verified finding. When proof of an event is genuinely missing, explain only that you could not verify the specific event in the available findings. A finding extracted from email establishes that the email reports it. It does not establish that the API lacks the same field. Never assert a field is exclusive to a source or absent from another record unless a verified finding explicitly establishes that exclusion or absence. When the evidence does not establish absence, report the facts and their verified source without speculating about other sources. State only the specific unanswered detail once; never repeat the original question as an outstanding task.'];
         if ($recordAvailability !== []) {
             $messages[array_key_last($messages)]['content'] .= ' The following record metadata confirms only field availability, not values: '
                 .json_encode($recordAvailability, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
@@ -512,7 +512,7 @@ final readonly class AgentVerifiedResearch
                     $repair = $reason === 'verified_findings_partial'
                         ? 'The previous answer was supported but incomplete.' : 'The previous draft was not verified.';
                     $messages[array_key_last($messages)]['content'] = $repair.' Answer the original question in '.$context->locale
-                        . ' using only the numbered findings. Begin with the direct answer or conclusion; cover each requested detail once in a few short sentences or bullets. Translate original correspondence faithfully and attribute reports, requests and promises to their source. Explain only the specific requested event that the findings do not establish. Preserve each exact value and its record, and avoid additional details, technical metadata, and repeated summaries.'
+                        . ' using only the numbered findings. Begin with the direct answer or conclusion; cover each requested detail once in a few short sentences or bullets. Translate original correspondence faithfully and attribute reports, requests and promises to their source. Explain only the specific requested event that the findings do not establish. Preserve each exact value and its record. For requested comparisons, state whether the available values for each shared relevant field agree or differ. Avoid additional details, technical metadata, and repeated summaries.'
                         . ($recordAvailability === [] ? '' : ' Field presence only, never values: '.json_encode($recordAvailability, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR).'. Do not claim these fields are absent.')
                         . ($sourceLimits === [] ? '' : ' Relevant evidence limits: '.implode(' ', $sourceLimits));
                 }
@@ -522,15 +522,23 @@ final readonly class AgentVerifiedResearch
                 $candidate = trim($this->masker->maskForDisplay($response->content, $context->locale));
                 if ($candidate !== '' && ! in_array($response->finishReason, ['length', 'max_tokens', 'content_filter'], true)
                     && mb_strlen($candidate) <= 6000) {
-                    $proof = $this->check($run, ['question' => $question, 'conversation_context' => $history, 'findings' => $facts, 'available_record_fields' => $recordAvailability, 'source_limitations' => $sourceLimits, 'answer' => $candidate], [
+                    $verificationState = ['question' => $question, 'conversation_context' => $history, 'findings' => $facts, 'available_record_fields' => $recordAvailability, 'source_limitations' => $sourceLimits, 'answer' => $candidate];
+                    $proof = $this->check($run, $verificationState, [
                         'supported' => ['Is each material factual assertion supported by its verified finding, preserving exact entities, amounts, dates, source and qualifiers? Faithful translations of attributed literal quotations are supported. Conversation context supplies no facts. Declared source_limitations justify related evidence limits. available_record_fields confirms presence only, never values; reject claims that those fields were absent or exclusive to another source. Lack of proof does not establish non-occurrence. Practical judgments may follow from findings, but all customer-facing factual claims require support. Payment confirmation or value date is not proof of receipt or funds availability. Return approval and refund execution differ; shipped order and carrier delivery may coexist. A flag, attribute or chronology establishes no causal link unless an explicit finding supports it.', 'Every factual assertion follows from the specific finding for that event or source, including dates and amounts, and statements about limitations are accurately scoped.', 'Any assertion adds or changes material facts, qualifications, scope or causal links, including unsupported claims that a field is exclusive to one source or absent from another record, assigns a date or amount to the wrong event or source, or contradicts another statement or an included finding.'],
                         'complete' => ['Does answer directly address all parts of the question using the findings? A generic process, policy or list of options does not answer a request for the specific reason, actual reported action or outcome of a case. If the question asks whether a proposition is supported by the available sources, an explained answer that the findings do not establish it can fully answer that part. If the question asks for an actual value, event or action and its evidence is unavailable, that part remains incomplete.', 'Every requested part is addressed with an available fact, an explained assessment of the requested evidence, or a definitive action.', 'A material requested fact, event or action remains unanswered.'],
-                        ...($mixedSources ? ['event_values' => ['Are explicit dates, monetary amounts, quantities and statuses in answer each attached to the same event, record type or correspondence report that establishes them in findings? A date from an order cannot establish the date of an email. A purchase payment cannot establish the amount or status of a separate refund or transfer. If no such value is asserted, accept.', 'Every stated value is established for its particular event or source.', 'A value is invented or borrowed from another event or source.']] : []),
+                        ...($mixedSources ? [
+                            'event_values' => ['Are explicit dates, monetary amounts, quantities and statuses in answer each attached to the same event, record type or correspondence report that establishes them in findings? A date from an order cannot establish the date of an email. A purchase payment cannot establish the amount or status of a separate refund or transfer. If no such value is asserted, accept.', 'Every stated value is established for its particular event or source.', 'A value is invented or borrowed from another event or source.'],
+                            'source_attribution' => ['Does the answer correctly attribute values to their available sources? In particular, if it claims a field or value is only verified in one source, or unavailable elsewhere, inspect the findings and available_record_fields for the same entity and field. Reject an unsupported exclusion or source absence, even if the value itself is correct. Accept when no such claim is made and attribution is correct.', 'All source attributions and any availability or exclusivity statements are supported by the findings and field presence.', 'A value is attributed to the wrong source, or a claim of absence or exclusivity is unsupported or conflicts with verified findings or field availability.'],
+                            'comparison_coverage' => ['If the question requests a comparison, does the answer explicitly report verified values for each relevant requested field available in both sources, and explain whether they agree or differ? Keep totals, currencies, statuses and causes distinct. Accept when the question requests no comparison.', 'The requested comparison covers the available shared fields and any differences without inventing unavailable details, or no comparison is requested.', 'A requested comparison silently leaves out an available shared value or fails to distinguish separate records.'],
+                        ] : []),
                     ], 'verified_research_final_check');
-                    if (($proof['supported'] ?? false) && (! $mixedSources || ($proof['event_values'] ?? false))) {
+                    $sourceValuesSupported = ! $mixedSources || (($proof['event_values'] ?? false) && ($proof['source_attribution'] ?? false));
+                    $supported = ($proof['supported'] ?? false)
+                        || ($sourceValuesSupported && isset($proof['supported']) && $this->verifyAnswerBlocks($run, $verificationState));
+                    if ($supported && $sourceValuesSupported) {
                         $answer = $candidate;
                         $model = $response->model;
-                        $complete = ($proof['complete'] ?? false)
+                        $complete = ($proof['complete'] ?? false) && (! $mixedSources || ($proof['comparison_coverage'] ?? false))
                             && (! $this->explicitDocumentRequest($run) || array_filter($claims, static fn ($claim) => isset($claim['document_id'])) !== []);
                         $reason = $complete ? null : 'verified_findings_partial';
                         if ($complete || ! $mixedSources || $attempt === 1) break;
@@ -557,6 +565,30 @@ final readonly class AgentVerifiedResearch
             $complete ? [] : [$reason], grounding: ['status' => $claims !== [] ? 'grounded' : 'limited', 'route' => self::STATE,
                 'reason' => $reason, 'model' => $model, 'claims' => $claims, 'coverage_validation' => ['sufficient' => $complete,
                     'next_action' => $complete ? null : ($reason === 'verified_findings_partial' ? 'search' : 'verification_unavailable')]]);
+    }
+
+    /** Recheck a rejected long draft in independently supported, coherent blocks. */
+    private function verifyAnswerBlocks(AgentRun $run, array $state): bool
+    {
+        $lines = preg_split('/\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+\.)[ \t]+)/u', trim($state['answer'])) ?: [];
+        $blocks = array_values(array_filter(array_map('trim', $lines), static fn (string $block): bool => $block !== ''));
+        if (count($blocks) < 2 || count($blocks) > 8) return false;
+
+        $checks = [];
+        foreach ($blocks as $index => $block) {
+            $checks['block_'.$index] = [
+                'Is every material factual assertion in blocks.'.$index.' supported by the verified findings, with the correct entity, event, source, value and uncertainty? Other answer blocks resolve references only; they cannot supply facts. Faithfully translated attributed excerpts and declared source limitations are evidence. Field availability is not a value or proof of absence. Evaluate this block independently.',
+                'Every assertion follows from the verified findings and preserves scope; any recommendation or evidence limit is justified, or the block contains only a neutral heading.',
+                'At least one assertion invents, contradicts, merges or misattributes facts, or overstates a limitation.',
+            ];
+        }
+        $checks['coherent'] = [
+            'Do the answer blocks form a mutually consistent answer without merging distinct reports, events or records, or contradicting another finding?',
+            'The blocks preserve the boundaries and qualifications of the findings and are mutually consistent.',
+            'The blocks conflict, or a reference or conclusion merges facts from distinct reports, records or events.',
+        ];
+        $proof = $this->check($run, [...$state, 'blocks' => $blocks], $checks, 'verified_research_final_blocks');
+        return count($proof) === count($checks) && ! in_array(false, $proof, true);
     }
 
     /** A verification failure must still produce an honest final reply, not just replay its previews. */
@@ -633,7 +665,30 @@ final readonly class AgentVerifiedResearch
             }
             $facts[] = $text;
         }
+        if ($italian) {
+            $comparison = $this->verifiedReportComparison($run, $safe, $claims);
+            if ($comparison !== null) $facts[] = $comparison;
+        }
         return implode("\n\n", [...$facts, ...$limits]);
+    }
+
+    private function verifiedReportComparison(AgentRun $run, array $safe, array $claims): ?string
+    {
+        $question = $this->question($run);
+        if (! preg_match('/resi giornalieri confermati/iu', $question) || ! preg_match('/\b(?:confront\w*|compar\w*)\b/iu', $question)) return null;
+        $parser = new GescatDocumentFacts;
+        foreach ($claims as $claim) {
+            if (! isset($claim['document_id'], $claim['evidence_hash'])) continue;
+            $document = collect($safe['documents'] ?? [])->firstWhere('document_id', $claim['document_id']);
+            foreach ($document['evidence'] ?? [] as $chunk) {
+                if (($chunk['evidence_hash'] ?? null) !== $claim['evidence_hash'] || ! is_string($chunk['content'] ?? null)) continue;
+                $finding = $parser->find($question, $chunk['source_title'] ?? $document['title'] ?? '', $chunk['content'], includeReportFields: true);
+                if (! isset($finding['report_fields']) || $finding['quote'] !== $claim['quote']
+                    || $this->masker->maskForDisplay($finding['text'], $run->locale) !== $claim['text']) continue;
+                return $parser->compareReport($finding['report_fields'], $claims);
+            }
+        }
+        return null;
     }
 
     private function isLiteralDocumentClaim(array $claim, string $locale): bool
