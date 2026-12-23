@@ -2,29 +2,44 @@
 
 namespace Tests\Unit\Agent;
 
-use App\Agent\VerifiedAnswerPresentation;
+use App\Agent\VerifiedSynthesisStream;
 use PHPUnit\Framework\TestCase;
 
 final class VerifiedSynthesisTest extends TestCase
 {
-    public function test_missing_evidence_only_stops_rewriting_when_comparisons_are_covered(): void
+    private function stream(array &$published): VerifiedSynthesisStream
     {
-        $proof = ['exhausted' => true];
-        $blocks = [['sources' => ['api:1']]];
-        self::assertSame('rewrite', VerifiedAnswerPresentation::repairMode($proof, $blocks));
-        self::assertSame('seek_evidence', VerifiedAnswerPresentation::repairMode($proof + ['comparison_coverage' => true], $blocks));
+        return new VerifiedSynthesisStream([
+            ['document_id' => 3, 'text' => 'The customer reports non-delivery and requests a replacement or refund.'],
+            ['tool_execution_id' => 7, 'text' => 'U123456 SPEDITO 185 EUR'],
+        ], static fn ($value) => str_replace('secret', '(masked)', $value),
+            static function ($value) use (&$published) { $published[] = $value; });
     }
 
-    public function test_only_individually_verified_paragraphs_can_be_used_as_a_draft(): void
+    public function test_fragments_are_masked_and_published_only_after_their_reference_arrives(): void
     {
-        $draft = VerifiedAnswerPresentation::proposedBlocks("Shipped. [[F:1]]\n\nDelivery disputed. [[F:2]]", ['a', 'b']);
-        $claims = [['tool_execution_id' => 1], ['document_id' => 2]];
-        $proof = ['comparison_coverage' => true, 'citation_0' => true];
-        $blocks = VerifiedAnswerPresentation::blocks($draft, $claims, $proof);
-        self::assertSame('rewrite', VerifiedAnswerPresentation::repairMode($proof, $blocks));
-        $proof['citation_1'] = true;
-        $blocks = VerifiedAnswerPresentation::blocks($draft, $claims, $proof);
-        self::assertSame('append', VerifiedAnswerPresentation::repairMode($proof, $blocks));
-        self::assertSame('rewrite', VerifiedAnswerPresentation::repairMode($proof, array_fill(0, 8, $blocks[0])));
+        $published = [];
+        $stream = $this->stream($published);
+        $stream->push('Il cliente se');
+        $stream->push('cret contesta la consegna. [[F:1]');
+        self::assertSame([], $published);
+        $stream->push(']');
+        self::assertSame(['Il cliente (masked) contesta la consegna.'], $published);
+        $stream->push("\n\nU123456 spedito, 185,00 EUR. [[F:2]]");
+        self::assertCount(2, $published);
+        self::assertStringNotContainsString('[[', $published[1]);
+        self::assertSame(['api:7'], $stream->parse('Totale 185 EUR. [[F:2]]')[0]['sources']);
+    }
+
+    public function test_invalid_links_amounts_currencies_and_identifiers_do_not_reach_the_chat(): void
+    {
+        $published = [];
+        foreach (['185 EUR [[F:1]]', '1850 EUR [[F:2]]', 'Rimborso effettuato. [[F:1]]', 'Il cliente ha ricevuto il pacco. [[F:1]]', '185 USD [[F:2]]', 'U123457 [[F:2]]',
+            'Reso confermato.', 'Reso [[F:0]]', 'Reso [[F:1,99]]', 'U123456 SPEDITO 185 EUR [[F:1]]'] as $candidate) {
+            $stream = $this->stream($published);
+            $stream->push($candidate);
+            self::assertSame([], $stream->parse($candidate));
+        }
+        self::assertSame([], $published);
     }
 }

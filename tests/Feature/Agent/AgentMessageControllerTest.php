@@ -476,14 +476,15 @@ final class AgentMessageControllerTest extends TestCase
             'second review of exact case recovers a missed fact' => [false, false, true, true],
             'explicit sources survive merged current intent and use source passages' => [false, false, true, true, true],
             'reported customer requests survive merged current intent without explicit source' => [false, false, true, true, true, true],
-            'unsupported draft is repaired using the verified findings' => [false, false, true, false, false, false, true],
+            'unsupported draft falls back to verified findings without a second call' => [false, false, true, false, false, false, true],
             'unsupported documentary paraphrase is repaired from the original quote' => [false, false, true, false, false, false, false, true],
             'six candidates retain paired verification within the decision limit' => [false, false, true, false, false, false, false, false, true],
             'partially accepted review repairs a rejected citation from the same source' => [false, false, true, true, false, true, false, false, false, true],
             'a rejected translation retains only its independently relevant literal excerpt' => [false, false, true, true, false, true, false, false, false, false, true],
             'a rejected translation retains a shorter repaired excerpt from long correspondence' => [false, false, true, true, false, true, false, false, false, false, true, true],
             'a rejected literal relevance decision selects only exact independently relevant source words' => [false, false, true, true, false, true, false, false, false, false, true, true, true],
-            'a supported multi-block draft can recover from a global rejection' => [false, false, true, false, false, false, false, false, false, false, false, false, false, true],
+            'a supported multi-block draft needs no downstream decisions' => [false, false, true, false, false, false, false, false, false, false, false, false, false, true],
+            'an interrupted stream retains only the original facts' => [false, false, false, false, false, false, false, false, false, false, false, false, false, false, 3],
             'verified paragraph references' => [false, false, false, false, false, false, false, false, false, false, false, false, false, false, 1],
             'a rejected paragraph reference is not displayed' => [false, false, false, false, false, false, false, false, false, false, false, false, false, false, 2],
         ];
@@ -568,11 +569,12 @@ final class AgentMessageControllerTest extends TestCase
             }
             return Http::response(['id' => 'verified-research', 'model' => 'jev-test', 'answers' => $answers]);
         });
+        $finalCalls = 0;
         $finalPrompt = null;
         $interimBeforeFinal = 0;
         $revisited = false;
         $ai = Mockery::mock(AiManager::class);
-        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, $literalExcerpt, $longLiteralDocument, $fallbackLiteralDocument, &$finalPrompt, &$interimBeforeFinal, $annotated): AiResponse {
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function (string $system, array $messages, array $options) use ($question, $facts, $payment, $conversation, $unsupportedAnswer, $otherCase, $caseSpecific, $missedFact, $mergedCurrent, $repairAnswer, $repairDocument, &$revisited, $maxFindings, $repairPartial, $literalDocument, $secondSource, $literalExcerpt, $longLiteralDocument, $fallbackLiteralDocument, &$finalPrompt, &$interimBeforeFinal, $annotated, &$finalCalls): AiResponse {
             if (($options['tool_choice']['function']['name'] ?? null) === 'submit_agent_plan') {
                 $input = json_decode($messages[0]['content'], true, flags: JSON_THROW_ON_ERROR);
                 $actions = $input['completed_actions'] === [] ? array_map(static fn ($entry) => [
@@ -645,9 +647,14 @@ final class AgentMessageControllerTest extends TestCase
             }
             $finalPrompt = $messages;
             $interimBeforeFinal = $conversation->messages()->where('metadata->session_interim', true)->count();
-            $firstDraft = ! str_contains($messages[array_key_last($messages)]['content'], 'previous draft was not verified');
-            $draft = $annotated ? $facts[0].' [[F:1]]'."\n\n".$facts[1].' [[F:2]]' : implode("\n\n", $facts);
-            return new AiResponse($draft.($unsupportedAnswer || ($repairAnswer && $firstDraft) ? "\n\nIl rimborso è integrale." : ''), 'fake', 'fake-agent', finishReason: 'stop');
+            $finalCalls++;
+            $draft = $annotated || $literalDocument
+                ? $facts[0].' [[F:1]]'."\n\n".$facts[1].($annotated === 2 ? ' [[F:99]]' : ' [[F:2]]')
+                : implode("\n\n", $facts);
+            if ($unsupportedAnswer || $repairAnswer) $draft .= "\n\nIl rimborso è integrale.";
+            foreach (mb_str_split($draft, 3) as $delta) ($options['on_text_delta'])($delta);
+            if ($annotated === 3) throw new \RuntimeException('Interrupted test stream');
+            return new AiResponse($draft, 'fake', 'fake-agent', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
         $response = $this->actingAs($user)->postJson('/test-conversations/'.$conversation->id.'/messages/agent', ['content' => $question])
@@ -663,7 +670,13 @@ final class AgentMessageControllerTest extends TestCase
             app(AgentRunHandler::class)->handle($run->fresh());
         }
         $run->refresh();
-        $this->assertSame($unsupportedAnswer ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
+        $this->assertSame(1, $finalCalls);
+        $this->assertSame(1, $run->events()->where('type', 'synthesis.writing')->count());
+        if ($annotated === 1) {
+            $snapshots = $run->events()->where('type', 'synthesis.snapshot')->orderBy('sequence')->get();
+            $this->assertSame([$facts[0], implode("\n\n", $facts)], $snapshots->map(fn ($event) => $event->payload_json['data']['text'])->all());
+        }
+        $this->assertSame($unsupportedAnswer || $repairAnswer || $annotated >= 2 ? 'partial' : 'completed', $run->status, json_encode($run->result_json['response'] ?? null));
         $this->assertGreaterThan(0, $interimBeforeFinal);
         $this->assertEqualsCanonicalizing([$payment, 'Il rimborso è integrale.', ...($repairPartial || $literalDocument) ? [$facts[1]] : []], array_values(array_unique($rejected)));
         $this->assertNotNull($finalPrompt);
@@ -676,7 +689,11 @@ final class AgentMessageControllerTest extends TestCase
         $expectedPreviews = $literalDocument ? [$facts[0], '«'.$literalExcerpt.'»'] : $facts;
         $this->assertSame($expectedPreviews, $previews->flatMap(fn ($message) => array_column($message->metadata['grounding']['claims'], 'text'))->all());
         $this->assertSame(implode("\n\n", $facts), $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
-        if ($annotated) {
+        if ($annotated === 2) {
+            $this->assertSame(1, $run->events()->where('type', 'synthesis.snapshot')->count());
+            $this->assertStringNotContainsString('[[F:', $conversation->messages()->where('agent_run_id', $run->id)->sole()->content);
+        }
+        if ($annotated === 1) {
             $this->assertSame([
                 ['text' => $facts[0], 'sources' => ['document:'.$sources[0]['document']['id']]],
                 ['text' => $facts[1], 'sources' => $annotated === 1 ? ['document:'.$sources[2]['document']['id']] : []],
@@ -688,8 +705,7 @@ final class AgentMessageControllerTest extends TestCase
             $this->assertStringNotContainsString('vorheriger Absatz', json_encode($finalPrompt, JSON_UNESCAPED_UNICODE));
             Http::assertSent(fn ($request) => isset($request['questions']['excerpt_0']));
         }
-        if ($repairAnswer) $this->assertStringContainsString('previous draft was not verified', $finalPrompt[array_key_last($finalPrompt)]['content']);
-        if ($verifyByBlocks) Http::assertSent(fn ($request) => isset($request['questions']['block_0'], $request['questions']['block_1'], $request['questions']['coherent']));
+        Http::assertNotSent(fn ($request) => isset($request['questions']['supported']) || isset($request['questions']['block_0']));
         if ($maxFindings) {
             Http::assertSent(fn ($request) => isset($request['questions']['fact_5'], $request['questions']['relevance_5'])
                 && count($request['questions']) === 2);

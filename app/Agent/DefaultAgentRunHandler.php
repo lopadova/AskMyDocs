@@ -175,6 +175,10 @@ final readonly class DefaultAgentRunHandler implements AgentRunHandler
                     return;
                 }
 
+                if ($session !== null && ! isset($run->result_json['session_research']['result'])) {
+                    $verified = app(AgentVerifiedResearch::class);
+                    if ($verified->canCompose($run, $outcome)) $verified->finishCollection($run, $outcome);
+                }
                 $contextAttempt = $outcome->stopReason === 'context_answer_attempt';
                 if (! $contextAttempt && ($researchPhase !== 'ready' || ! isset($run->result_json['session_research']['result']))) {
                     $this->events->publish($run, 'synthesis.started', 'synthesis.started');
