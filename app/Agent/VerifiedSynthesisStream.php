@@ -9,6 +9,12 @@ final class VerifiedSynthesisStream
 {
     private string $buffer = '';
     private int $published = 0;
+    private array $covered = [];
+    private bool $rejected = false;
+
+    public function rejected(): bool { return $this->rejected; }
+
+    public function covered(): array { return array_keys($this->covered); }
 
     public function __construct(private readonly array $claims, private readonly \Closure $mask, private readonly \Closure $publish) {}
 
@@ -16,8 +22,13 @@ final class VerifiedSynthesisStream
     {
         $this->buffer .= $delta;
         if (strlen($this->buffer) > 32000) throw new \LengthException('Oversized synthesis.');
-        if (! str_contains($delta, ']') || ! preg_match('/\[\[F:[\d, ]+\]\]\s*$/D', $this->buffer)) return;
-        $blocks = $this->parse($this->buffer);
+        if (! str_contains($delta, ']')) return;
+        // A provider delta may also contain the start of the next paragraph.
+        $end = strrpos($this->buffer, ']]');
+        if ($end === false) return;
+        $length = $end + 2;
+        if (isset($this->buffer[$length]) && str_contains('.!?', $this->buffer[$length])) $length++;
+        $blocks = $this->parse(substr($this->buffer, 0, $length));
         if ($blocks === [] || count($blocks) <= $this->published) return;
         $this->published = count($blocks);
         ($this->publish)(implode("\n\n", array_column($blocks, 'text')));
@@ -26,35 +37,58 @@ final class VerifiedSynthesisStream
     /** Local integrity checks only. Generated prose is not an independent verification of meaning. */
     public function parse(string $content): array
     {
+        $this->covered = [];
+        $this->rejected = false;
         $content = trim(($this->mask)($content));
         if ($content === '' || mb_strlen($content) > 6400 || str_contains($content, '[[PARTIAL]]')) return [];
+        // Markers delimit blocks even when the model uses a single newline or puts
+        // punctuation after the citation. Adjacent markers refer to the same block.
+        $content = preg_replace('/\]\]\s*\[\[F:\s*/u', ',', $content);
+        $content = preg_replace('/[ \t]*(\[\[F:[\d, ]+\]\])([.!?])?/u', "$2$1\n\n", $content);
         $out = [];
         foreach (preg_split('/\n[ \t]*\n/u', $content) as $raw) {
             $raw = trim($raw);
             if ($raw === '') continue;
             $indices = [];
-            if (preg_match('/\s*\[\[F:(\d+(?:, *\d+)*)\]\]$/D', $raw, $match)) {
+            if (preg_match('/\s*\[\[F: *(\d+(?: *, *\d+)*) *\]\]$/D', $raw, $match)) {
                 $raw = trim(substr($raw, 0, -strlen($match[0])));
                 $indices = array_unique(array_map(static fn ($n) => (int) $n - 1, explode(',', $match[1])));
-                if (array_diff($indices, array_keys($this->claims))) return [];
+                if (array_diff($indices, array_keys($this->claims))) {
+                    $this->rejected = true;
+                    continue;
+                }
             }
-            if ($raw === '' || str_contains($raw, '[[') || count($out) >= 16) return [];
+            if ($raw === '' || str_contains($raw, '[[') || count($out) >= 16) {
+                $this->rejected = true;
+                continue;
+            }
             $exact = array_keys(array_column($this->claims, 'text'), $raw, true);
             if ($indices === []) $indices = $exact;
-            if ($indices === [] || ($exact !== [] && ! array_intersect($exact, $indices))) return [];
+            if ($indices === [] || ($exact !== [] && ! array_intersect($exact, $indices))) {
+                $this->rejected = true;
+                continue;
+            }
             $selected = array_intersect_key($this->claims, array_flip($indices));
             $evidence = implode("\n", array_column($selected, 'text'));
-            if (array_diff(self::values($raw), self::values($evidence))) return [];
+            $codes = array_merge([], ...array_values(array_column($selected, 'case_codes')));
+            if (array_diff(self::values($raw), self::values($evidence), $codes)) {
+                $this->rejected = true;
+                continue;
+            }
             // A request alone cannot support an asserted settlement, reshipment or receipt.
             foreach ([
                 '/\b(?:rimborsat[oa]|rimborso (?:eseguito|effettuato|accreditato)|refunded|refund (?:issued|paid))\b/iu',
                 '/\b(?:rispedit[oa]|rispedizione (?:eseguita|effettuata)|reshipped)\b/iu',
                 '/\b(?:cliente ha ricevuto (?:il pacco|la merce)|customer received (?:the )?(?:parcel|package|goods))\b/iu',
             ] as $outcome) {
-                if (preg_match($outcome, $raw) && ! preg_match($outcome, $evidence)) return [];
+                if (preg_match($outcome, $raw) && ! preg_match($outcome, $evidence)) {
+                    $this->rejected = true;
+                    continue 2;
+                }
             }
             $sources = VerifiedAnswerPresentation::references($selected);
             if (! $sources) return [];
+            $this->covered += array_fill_keys($indices, true);
             $out[] = ['text' => $raw, 'sources' => $sources];
         }
         return $out;

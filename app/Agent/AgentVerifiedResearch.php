@@ -443,6 +443,13 @@ final readonly class AgentVerifiedResearch
     {
         $evidence = $outcome->evidence->jsonSerialize();
         $this->observeApiFields($run, $evidence);
+        $known = $this->currentClaims($run, $evidence);
+        $documents = array_filter($known, static fn ($claim) => isset($claim['document_id']));
+        // In a fresh, already reviewed mixed wave use the verified messages as-is.
+        // Recovery and follow-ups still need to evaluate retained observations.
+        if (count($documents) >= 2 && array_filter($known, static fn ($claim) => isset($claim['tool_execution_id']))
+            && ! empty($outcome->completedActions) && ! isset($run->result_json['session_context_gap'])
+            && ! $run->conversation?->messages()->where('role', 'user')->where('id', '<', data_get($run->input_json, 'user_message_id'))->exists()) return;
         // Retained observations, and any successfully recovered observation whose
         // worker was interrupted before review, must also be evaluated for THIS question.
         for ($batch = 0; $batch < 2; $batch++) {
@@ -510,7 +517,17 @@ final readonly class AgentVerifiedResearch
         $complete = false;
         $reason = 'verified_findings_fallback';
         $model = null;
-        $stream = new VerifiedSynthesisStream($claims,
+        // A document title can establish its case reference, but never a price, date or quantity.
+        $inputs = $claims;
+        foreach ($inputs as $i => $item) {
+            if (! isset($item['document_id'])) continue;
+            $title = (string) data_get(collect($safe['documents'] ?? [])->firstWhere('document_id', $item['document_id']), 'title', '');
+            preg_match_all('/\b[A-Z]{1,6}\d{4,}\b/u', $title, $codes);
+            foreach ($codes[0] as $code) {
+                if (preg_match('/\b'.$code.'\b/u', $question)) $inputs[$i]['case_codes'][] = $code;
+            }
+        }
+        $stream = new VerifiedSynthesisStream($inputs,
             fn (string $text) => $this->masker->maskForDisplay($text, $context->locale),
             function (string $text) use ($run, $context, $evidence, $claims) {
                 app(AgentRunControl::class)->ensureActive($run);
@@ -526,6 +543,8 @@ final readonly class AgentVerifiedResearch
                     .'Preserve record identity, exact values, currency, dates, conditions and attribution. Do not invent URLs, commitments, causes, or actions. '
                     .'Dispatch does not prove receipt. A return or refund request does not prove approval or payment. An email is not a live record. '
                     .'End EVERY paragraph with exactly one marker [[F:1]] or [[F:1,3]] pointing only to findings supporting that paragraph. Separate paragraphs with blank lines. '
+                    .'Use this exact format for each paragraph: **Brief label** — One short sentence. [[F:2]] '
+                    .'Start with the customer issue when requested. Use at most five concise paragraphs for one case. Do not repeat identifiers in documentary paragraphs. '
                     .'Keep a heading with its paragraph. No numbered lists, standalone headings, internal metadata or repeated summary.',
                     $messages, [...$this->options($context, 4096), 'on_text_delta' => $stream->push(...)]),
                     ['operation' => 'verified_research_compose']);
@@ -533,6 +552,13 @@ final readonly class AgentVerifiedResearch
                 $partial = str_ends_with($text, '[[PARTIAL]]');
                 $blocks = $stream->parse($partial ? substr($text, 0, -strlen('[[PARTIAL]]')) : $text);
                 if ($blocks !== [] && in_array($response->finishReason, ['stop', 'end_turn'], true)) {
+                    if ($stream->rejected()) {
+                        $partial = true;
+                        $missing = array_diff_key($claims, array_flip($stream->covered()));
+                        foreach ($missing as $claim) {
+                            $blocks[] = ['text' => $claim['text'], 'sources' => VerifiedAnswerPresentation::references([$claim])];
+                        }
+                    }
                     $displayBlocks = $blocks;
                     $answer = implode("\n\n", array_column($blocks, 'text'));
                     $model = $response->model;
