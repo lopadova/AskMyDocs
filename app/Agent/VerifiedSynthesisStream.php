@@ -16,7 +16,7 @@ final class VerifiedSynthesisStream
 
     public function covered(): array { return array_keys($this->covered); }
 
-    public function __construct(private readonly array $claims, private readonly \Closure $mask, private readonly \Closure $publish, private readonly array $counts = []) {}
+    public function __construct(private readonly array $claims, private readonly \Closure $mask, private readonly \Closure $publish, private readonly array $counts = [], private readonly bool $customerReply = false) {}
 
     public function push(string $delta): void
     {
@@ -41,6 +41,15 @@ final class VerifiedSynthesisStream
         $this->rejected = false;
         $content = trim(($this->mask)($content));
         if ($content === '' || mb_strlen($content) > 6400 || str_contains($content, '[[PARTIAL]]')) return [];
+        if ($this->customerReply) {
+            // Keep greetings and closings with the cited draft. A customer request
+            // cannot authorize a promise or establish a completed action.
+            $content = preg_replace('/\n[ \t]*\n+/u', "\n", $content);
+            if (preg_match('/\b(?:we (?:will|have sent|have issued|guarantee)|wir (?:werden|garantieren|senden|schicken)|wir haben .{0,80}(?:gesendet|geschickt|erstattet)|(?:invieremo|rimborseremo|garantiamo|abbiamo (?:inviato|rimborsato)))\b/ius', $content)) {
+                $this->rejected = true;
+                return [];
+            }
+        }
         // Markers delimit blocks even when the model uses a single newline or puts
         // punctuation after the citation. Adjacent markers refer to the same block.
         $content = preg_replace('/\]\]\s*\[\[F:\s*/u', ',', $content);

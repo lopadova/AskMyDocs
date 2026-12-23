@@ -126,6 +126,13 @@ final readonly class AgentLoop
                 fn () => app(AgentSessionEvidence::class)->load($run, $context)));
             $this->checkpoint($run, $evidence, $completed, $results, false);
         }
+        $canCompose = $sessionEvidence && ! $retrieved && ! $completed && $evidence->hasEvidence()
+            && ! isset($run->result_json['session_context_gap']);
+        if ($canCompose && ($mode = VerifiedFollowUp::mode($question, $understanding)) !== null) {
+            $answer = app(AgentVerifiedResearch::class)->prepareComposition($run, $context, $evidence, $mode, $understanding);
+            if ($answer !== null) return $answer;
+            $canCompose = false;
+        }
         if (! $retrieved && $understanding === null) {
             $this->control->ensureActive($run);
             $memory = app(\App\Services\Chat\Reasoning\ConversationReasoning::class);
@@ -155,6 +162,10 @@ final readonly class AgentLoop
                             'capability_hash' => $capabilitySnapshot->hash, 'status' => 'pending']]]])->save();
                 });
             }
+        }
+        if ($canCompose && $understanding && ($mode = VerifiedFollowUp::mode($question, $understanding)) !== null) {
+            $answer = app(AgentVerifiedResearch::class)->prepareComposition($run, $context, $evidence, $mode, $understanding);
+            if ($answer !== null) return $answer;
         }
         if ($understanding !== null && $understanding->manualSelection !== [] && ! $retrieved && $completed === []) {
             $manualAnswer = $this->diagnostics->measure($run, 'kb.project_manual.revalidate',

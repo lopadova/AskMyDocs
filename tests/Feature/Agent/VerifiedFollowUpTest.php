@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Agent;
+
+use App\Agent\AgentExecutionContext;
+use App\Agent\AgentRunDeadline;
+use App\Agent\Evidence\AgentEvidenceEnvelope;
+use App\Agent\VerifiedFollowUp;
+use App\Agent\VerifiedSynthesisStream;
+use App\Services\Chat\QuestionUnderstanding;
+use PHPUnit\Framework\Attributes\TestWith;
+use App\Agent\AgentVerifiedResearch;
+use App\Ai\AiManager;
+use App\Ai\AiResponse;
+use App\Contracts\AgentRunHandler;
+use App\Models\AgentRun;
+use App\Models\Conversation;
+use App\Models\KnowledgeDocument;
+use App\Models\ProjectMembership;
+use App\Models\User;
+use App\Support\TenantContext;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class VerifiedFollowUpTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fixture(string $question = 'Cosa devo rispondere al cliente?'): array
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        app(TenantContext::class)->set('acme');
+        config(['agent.verified_research.enabled' => true, 'agent.concurrent_session' => true,
+            'kb.project_isolation.enabled' => true, 'reasoning.enabled' => true]);
+        $actor = User::create(['name' => 'QA', 'email' => 'compose@example.test', 'password' => 'test']);
+        $this->actingAs($actor);
+        ProjectMembership::create(['tenant_id' => 'acme', 'project_key' => 'support', 'user_id' => $actor->id, 'role' => 'member']);
+        $chat = Conversation::create(['tenant_id' => 'acme', 'project_key' => 'support', 'user_id' => $actor->id]);
+        $facts = ['Der Code wird nicht erkannt.', 'Bitte senden Sie mir ein neues Etikett.'];
+        $text = implode(' ', $facts).' Unrelated private note.';
+        $hash = hash('sha256', $text);
+        $scope = ['tenant_id' => 'acme', 'project_key' => 'support'];
+        $doc = KnowledgeDocument::create($scope + ['source_type' => 'text', 'title' => 'Request QA1234',
+            'source_path' => 'request.txt', 'status' => 'active', 'indexed_at' => now(), 'document_hash' => $hash, 'version_hash' => $hash]);
+        $chunk = $doc->chunks()->create($scope + ['chunk_order' => 0, 'chunk_text' => $text, 'chunk_hash' => $hash]);
+        $claims = array_map(fn ($fact) => ['document_id' => $doc->id, 'evidence_hash' => $hash,
+            'text' => '«'.$fact.'»', 'quote' => $fact, 'tool_execution_id' => null], $facts);
+        $evidence = ['documents' => [['document_id' => $doc->id, 'title' => $doc->title, 'project_key' => 'support',
+            'origin' => 'primary', 'evidence' => [['chunk_id' => $chunk->id, 'evidence_hash' => $hash, 'content' => $text]]]], 'api_tools' => []];
+        $turn = function ($q, $state, $status) use ($actor, $scope, $chat) {
+            $m = $chat->messages()->create(['role' => 'user', 'content' => $q]);
+            return AgentRun::create($scope + ['run_id' => (string) Str::uuid(), 'channel' => 'chat', 'actor_type' => 'user',
+                'actor_id' => (string) $actor->id, 'user_id' => $actor->id, 'conversation_id' => $chat->id, 'locale' => 'it-IT',
+                'timezone' => 'Europe/Rome', 'status' => $status, 'input_json' => ['question' => $q, 'user_message_id' => $m->id,
+                    'session_evidence' => true, 'verified_research' => true, 'concurrent_session' => true],
+                'budget_json' => [], 'counters_json' => [], 'result_json' => $state]);
+        };
+        $grounding = ['status' => 'grounded', 'route' => 'verified_research', 'claims' => $claims];
+        $focus = ['topic' => 'QA1234', 'identifiers' => ['QA1234'], 'fields' => [], 'aspect' => 'request'];
+        $prior = $turn('Cosa chiede il cliente QA1234?', ['evidence' => $evidence, 'verified_research' => ['claims' => $claims],
+            'response' => ['grounding' => $grounding], 'question_understanding' => ['available' => true, 'focus' => $focus]], 'partial');
+        $chat->messages()->create(['role' => 'assistant', 'content' => 'Untrusted prior prose', 'agent_run_id' => $prior->id,
+            'metadata' => ['grounding' => $grounding]]);
+        $intent = ['available' => true, 'language' => 'it', 'intent' => 'Prepare a reply', 'references_previous_turn' => true,
+            'transition' => 'continue', 'context_mode' => 'conversation', 'focus' => $focus, 'action' => 'research',
+            'requires_composition' => true, 'requires_research' => true, 'follow_up_target' => 'sources',
+            'deliverable' => ['kind' => 'answer', 'freshness' => 'source_context', 'quantity' => null]];
+        $run = $turn($question, ['question_understanding' => $intent], 'queued');
+        return [$run, $prior, $doc, $evidence];
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_composition_reuses_both_verified_passages_from_partial_turn(bool $planned): void
+    {
+        [$run] = $this->fixture();
+        if (! $planned) $run->forceFill(['result_json' => []])->save();
+        $calls = [];
+        $ai = \Mockery::mock(AiManager::class)->makePartial();
+        $ai->shouldReceive('chatWithHistory')->andReturnUsing(function ($system, $messages, $options) use (&$calls) {
+            $calls[] = json_encode($messages);
+            if (! isset($options['on_text_delta'])) return new AiResponse('{"findings":[]}', 'fake', 'fake', finishReason: 'stop');
+            $draft = "Guten Tag,\nwir bedauern, dass der Code nicht erkannt wird. Sie bitten um ein neues Etikett.\nFreundliche Grüße [[F:1,2]]";
+            ($options['on_text_delta'])($draft);
+            return new AiResponse($draft, 'fake', 'fake', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $run->refresh();
+        $this->assertSame('completed', $run->status, json_encode([$run->error_code, count($calls), $run->result_json['session_context_gap']['limitations'] ?? []]));
+        $this->assertCount(1, $calls);
+        $this->assertStringContainsString('Code wird nicht erkannt', $calls[0]);
+        $this->assertStringContainsString('neues Etikett', $calls[0]);
+        $this->assertStringNotContainsString('Unrelated private note', $calls[0]);
+        $this->assertStringNotContainsString('Untrusted prior prose', $calls[0]);
+        $this->assertStringContainsString('Guten Tag', $run->result_json['response']['answer']);
+        $this->assertCount(1, $run->result_json['response']['citations']);
+        $this->assertSame(0, $run->toolExecutions()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_freshness_and_mixed_requests_keep_normal_planning(): void
+    {
+        foreach (['Ricontrolla il reso', 'Scrivi una risposta e verifica il rimborso', 'Draft a reply to QA9876', 'Traducilo'] as $question) {
+            $this->assertNull(VerifiedFollowUp::mode($question, null));
+        }
+        $this->assertSame('transform', VerifiedFollowUp::mode('Traducilo in inglese', null));
+        $this->assertSame('reply', VerifiedFollowUp::mode('How should I reply?', null));
+        $intent = QuestionUnderstanding::fromArray(['available' => true, 'references_previous_turn' => true,
+            'action' => 'research', 'deliverable' => ['kind' => 'answer', 'freshness' => 'current', 'quantity' => null]]);
+        $this->assertNull(VerifiedFollowUp::mode('Cosa devo rispondere al cliente?', $intent));
+    }
+
+    public function test_only_the_same_project_and_a_single_document_can_support_a_draft(): void
+    {
+        [$run, $prior] = $this->fixture();
+        $this->assertNotNull(VerifiedFollowUp::previous($run, 'reply', null));
+        $run->project_key = 'another';
+        $this->assertNull(VerifiedFollowUp::previous($run, 'reply', null));
+        $run->project_key = 'support';
+        $state = $prior->result_json;
+        $state['response']['grounding']['claims'][1]['document_id']++;
+        $prior->forceFill(['result_json' => $state])->save();
+        $this->assertNull(VerifiedFollowUp::previous($run, 'reply', null));
+    }
+
+    public function test_deleted_chunk_cannot_be_replayed_from_session_snapshot(): void
+    {
+        [$run, , $doc, $snapshot] = $this->fixture();
+        $evidence = app(AgentEvidenceEnvelope::class);
+        $evidence->import($snapshot);
+        $doc->chunks()->delete();
+        $this->assertNull(app(AgentVerifiedResearch::class)->prepareComposition($run,
+            AgentExecutionContext::fromRun($run), $evidence, 'reply', null));
+        $this->assertArrayNotHasKey('verified_research', $run->fresh()->result_json);
+    }
+
+    public function test_withdrawn_evidence_during_generation_cannot_appear_in_the_final_answer(): void
+    {
+        [$run, , $doc] = $this->fixture();
+        $ai = \Mockery::mock(AiManager::class)->makePartial();
+        $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function ($system, $messages, $options) use ($doc) {
+            $doc->chunks()->delete();
+            $draft = 'Guten Tag, der Code wird nicht erkannt. [[F:1,2]]';
+            ($options['on_text_delta'])($draft);
+            return new AiResponse($draft, 'fake', 'fake', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $run->refresh();
+        $this->assertSame('partial', $run->status);
+        $this->assertStringNotContainsString('Guten Tag', $run->result_json['response']['answer']);
+        $this->assertSame([], $run->result_json['response']['grounding']['claims']);
+        $this->assertSame([], $run->result_json['response']['citations']);
+    }
+
+    public function test_draft_rejects_unconfirmed_dispatch_before_publication(): void
+    {
+        $stream = new VerifiedSynthesisStream([['text' => 'Bitte senden Sie mir ein Etikett.']],
+            fn ($text) => $text, fn () => $this->fail('Unexpected preview'), customerReply: true);
+        $stream->push('Wir haben Ihnen ein Etikett gesendet. [[F:1]]');
+        $this->assertTrue($stream->rejected());
+        $this->assertSame([], $stream->parse('We will send a label. [[F:1]]'));
+    }
+}
