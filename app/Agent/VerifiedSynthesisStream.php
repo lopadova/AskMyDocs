@@ -50,6 +50,21 @@ final class VerifiedSynthesisStream
                 return [];
             }
         }
+        // A single-source draft is one block. Attach its sole document locally
+        // only if the text retains a distinctive term from each verified passage.
+        if ($this->customerReply && ! str_contains($content, '[[') && $this->claims
+            && count(array_unique(array_column($this->claims, 'document_id'))) === 1) {
+            foreach ($this->claims as $claim) {
+                preg_match_all('/\b\pL{4,}\b/u', mb_strtolower($claim['quote'] ?? ''), $words);
+                $terms = array_diff($words[0], ['bitte', 'nicht', 'wird', 'habe', 'kann', 'leider', 'eine', 'senden', 'neues',
+                    'please', 'this', 'that', 'with', 'send', 'have', 'your', 'sono', 'della', 'delle', 'come', 'grazie']);
+                if (! array_filter($terms, static fn ($term) => str_contains(mb_strtolower($content), $term))) {
+                    $this->rejected = true;
+                    return [];
+                }
+            }
+            $content .= ' [[F:'.implode(',', range(1, count($this->claims))).']]';
+        }
         // Markers delimit blocks even when the model uses a single newline or puts
         // punctuation after the citation. Adjacent markers refer to the same block.
         $content = preg_replace('/\]\]\s*\[\[F:\s*/u', ',', $content);

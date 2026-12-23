@@ -86,7 +86,7 @@ final class VerifiedFollowUpTest extends TestCase
         $ai->shouldReceive('chatWithHistory')->andReturnUsing(function ($system, $messages, $options) use (&$calls) {
             $calls[] = json_encode($messages);
             if (! isset($options['on_text_delta'])) return new AiResponse('{"findings":[]}', 'fake', 'fake', finishReason: 'stop');
-            $draft = "Guten Tag,\nwir bedauern, dass der Code nicht erkannt wird. Sie bitten um ein neues Etikett.\nFreundliche Grüße [[F:1,2]]";
+            $draft = "Guten Tag,\nwir bedauern, dass der Code nicht erkannt wird. Sie bitten um ein neues Etikett.\nFreundliche Grüße";
             ($options['on_text_delta'])($draft);
             return new AiResponse($draft, 'fake', 'fake', finishReason: 'stop');
         });
@@ -178,6 +178,23 @@ final class VerifiedFollowUpTest extends TestCase
         $this->assertStringNotContainsString('Guten Tag', $run->result_json['response']['answer']);
         $this->assertSame([], $run->result_json['response']['grounding']['claims']);
         $this->assertSame([], $run->result_json['response']['citations']);
+    }
+
+    public function test_single_message_draft_needs_both_passages_and_cannot_invent_values(): void
+    {
+        $claims = [
+            ['document_id' => 3, 'evidence_hash' => 'a', 'text' => 'Code', 'quote' => 'Der Code wird nicht erkannt.'],
+            ['document_id' => 3, 'evidence_hash' => 'a', 'text' => 'Etikett', 'quote' => 'Bitte senden Sie mir ein neues Etikett.'],
+        ];
+        $stream = new VerifiedSynthesisStream($claims, fn ($text) => $text, fn () => null, customerReply: true);
+        $this->assertSame([], $stream->parse('Guten Tag, der Code wird nicht erkannt.'));
+        $this->assertSame([], $stream->parse('Code und Etikett in 24 Stunden.'));
+        $this->assertSame([], $stream->parse('Code und Etikett [[F:3]]'));
+        $this->assertCount(1, $stream->parse("Guten Tag,\n\nder Code wurde nicht erkannt. Sie benötigen ein neues Etikett."));
+        $this->assertSame([0, 1], $stream->covered());
+        $claims[1]['document_id'] = 4;
+        $other = new VerifiedSynthesisStream($claims, fn ($text) => $text, fn () => null, customerReply: true);
+        $this->assertSame([], $other->parse('Code und Etikett'));
     }
 
     public function test_draft_rejects_unconfirmed_dispatch_before_publication(): void
