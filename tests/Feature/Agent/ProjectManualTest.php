@@ -211,6 +211,9 @@ final class ProjectManualTest extends TestCase
         $ai->shouldReceive('chatWithHistory')->times(in_array($scenario, ['total', 'revoked'], true) ? 0 : 1)
             ->andReturnUsing(function ($system, $messages, $options) use ($scenario, $actor, $doc) {
                 $this->assertStringNotContainsString('Do not reveal this passage', json_encode($messages));
+                $this->assertStringContainsString('esclusivamente in italiano', $system);
+                $this->assertStringContainsString('Rispondi in italiano', end($messages)['content']);
+                $this->assertStringContainsString('Fonte 1', $messages[1]['content']);
                 if ($scenario === 'midstream') {
                     KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
                         'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
