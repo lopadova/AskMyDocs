@@ -89,9 +89,14 @@ final class VerifiedSynthesisStream
                     continue;
                 }
                 // Render a consistent heading even when the model repeats the item name.
+                $name = preg_quote($label, '/');
+                if (preg_match('/(?<![\pL\pN])'.$name.'(?![\pL\pN])/iu', $this->claims[$index]['text'], $spelling)) {
+                    $label = $spelling[0];
+                }
+                // A differing name belongs in the prose. Remove only an exact redundant attribution.
+                $plain = preg_replace('/^(?:la scheda presenta|the sheet presents)\s+'.$name.',\s+/iu', '', $plain);
                 $body = $plain;
-                if (preg_match('/^('.preg_quote($label, '/').')(?:\s*[:—–]\s*|\s+-\s+|\s+|[,.]\s+)/iu', $plain, $prefix)) {
-                    $label = $prefix[1];
+                if (preg_match('/^('.$name.')(?:\s*[:—–]\s*|\s+-\s+|\s+|[,.]\s+)/iu', $plain, $prefix)) {
                     $body = substr($plain, strlen($prefix[0]));
                 }
                 if (mb_strlen($body) < 12) {

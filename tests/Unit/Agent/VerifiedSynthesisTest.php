@@ -33,6 +33,16 @@ final class VerifiedSynthesisTest extends TestCase
         $this->assertSame([], $stream->parse('Sample 5 degrees in storage. [[F:1]]'));
     }
 
+    public function test_list_template_retains_source_spelling_and_keeps_conflicting_names_explicit(): void
+    {
+        $claims = [['item_name' => 'Bluebook', 'document_id' => 42, 'text' => 'BlueBook organizza le note.'],
+            ['item_name' => 'Red', 'document_id' => 43, 'text' => 'Orange ordina le immagini.']];
+        $stream = new VerifiedSynthesisStream($claims, static fn ($value) => $value, static fn () => null);
+        $blocks = $stream->parse("La scheda presenta BlueBook, un gestore di note. [[F:1]]\n\nLa scheda presenta Orange, un archivio di immagini. [[F:2]]");
+        $this->assertSame('**BlueBook** — un gestore di note.', $blocks[0]['text']);
+        $this->assertSame('**Red** — La scheda presenta Orange, un archivio di immagini.', $blocks[1]['text']);
+    }
+
     private function stream(array &$published): VerifiedSynthesisStream
     {
         return new VerifiedSynthesisStream([

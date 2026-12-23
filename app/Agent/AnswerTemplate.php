@@ -8,8 +8,8 @@ namespace App\Agent;
 final class AnswerTemplate
 {
     private const SHAPES = [
-        'overview' => 'Lead with the purpose, then a concrete use. Example: {name} helps {audience} do {task}. With {feature} they can {action}.',
-        'items' => 'One short paragraph per item in the original order. Give purpose and practical use without sales language. Example body: Organizes {input} so people can {task}. Keep a different name explicit: The sheet presents {name} for {purpose}.',
+        'overview' => 'Lead with the purpose, then a specific example. Example: {name} creates {output}. With {feature} you can {action}. Skip generic benefits.',
+        'items' => 'One compact paragraph per item in the original order. Start the body with an action verb. Example body: Organizes {input} to produce {output}. Avoid repeated introductions, product categories and sales language.',
         'order' => 'Lead with the requested status or value. Group only requested fields by reference. Example: {order} was shipped on {date}. Carrier — {carrier}. Tracking — {code}. Distinguish units ordered from stock and shipment from delivery.',
         'comparison' => 'Use the same criteria for each item. Prefer a compact table when allowed, otherwise use parallel paragraphs. Example: {item} — {criterion} is {value}. State the practical difference when supported.',
         'procedure' => 'State the result first. Give short actions in execution order, numbered when allowed. Example: Open {section}. Choose {action}. Confirm {result}. Include required prerequisites.',
