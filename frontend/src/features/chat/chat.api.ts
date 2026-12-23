@@ -202,9 +202,22 @@ export interface CitationDocument {
     content: string;
 }
 
+export interface VerifiedAnswerBlock {
+    text: string;
+    sources: string[];
+}
+
+export interface VerifiedResearchObject {
+    id: string;
+    type: 'order' | 'return' | 'shipment';
+    reference: string;
+    data: Record<string, string | number>;
+    sources: string[];
+}
+
 export interface MessageMetadata {
     session_interim?: boolean;
-    grounding?: { status?: string; route?: string; reason?: string };
+    grounding?: { status?: string; route?: string; reason?: string; verified_blocks?: VerifiedAnswerBlock[]; verified_objects?: VerifiedResearchObject[] };
     reply_to_user_message_id?: number;
     provider?: string;
     model?: string;

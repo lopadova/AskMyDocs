@@ -3,10 +3,12 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import type { MessageCitation, ToolSource } from './chat.api';
 import { Button } from '../../components/Button';
 import { Braces } from 'lucide-react';
+import type { TurnSource } from './verified-turn';
 
 export interface CitationsPopoverProps {
     citations: MessageCitation[];
     toolSources?: ToolSource[];
+    turnSources?: Map<string, TurnSource>;
     onOpenToolSource?: (source: ToolSource) => void;
     /**
      * Click handler for a citation chip — wired by ChatView to open the cited
@@ -85,7 +87,7 @@ function lastHeadingSegment(headings?: string[]): string | null {
  * R15: the popover is reachable by keyboard (focus/blur) and Escape
  * closes it.
  */
-export function CitationsPopover({ citations, onOpenSource, toolSources = [], onOpenToolSource }: CitationsPopoverProps): ReactNode {
+export function CitationsPopover({ citations, onOpenSource, toolSources = [], onOpenToolSource, turnSources }: CitationsPopoverProps): ReactNode {
     const [openIdx, setOpenIdx] = useState<number | null>(null);
     const { t } = useUiTranslation();
     const count = citations.length + toolSources.length;
@@ -93,7 +95,7 @@ export function CitationsPopover({ citations, onOpenSource, toolSources = [], on
     return (
         <div data-testid="chat-citations" data-count={count} className="chat-source-strip">
             <div className="chat-source-strip-label">
-                Sources · {count}
+                {t('Sources')} · {count}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {citations.map((c, i) => (
@@ -101,6 +103,7 @@ export function CitationsPopover({ citations, onOpenSource, toolSources = [], on
                         key={`${c.source_path ?? 'x'}-${i}`}
                         citation={c}
                         index={i}
+                        sourceNumber={turnSources?.get(`document:${c.document_id}`)?.number}
                         open={openIdx === i}
                         onOpenChange={(open) => setOpenIdx(open ? i : null)}
                         onOpenSource={onOpenSource}
@@ -111,7 +114,7 @@ export function CitationsPopover({ citations, onOpenSource, toolSources = [], on
                         data-testid={`chat-tool-source-${source.execution_id}`} data-openable={onOpenToolSource !== undefined}
                         aria-label={`${t('Open API call')}: ${source.display_name ?? source.tool}`}
                         aria-haspopup="dialog" title={source.tool} onClick={() => onOpenToolSource?.(source)}>
-                        <Braces size={14} aria-hidden />
+                        {turnSources?.get(`api:${source.execution_id}`)?.number != null ? <span className="chat-citation-number">{turnSources.get(`api:${source.execution_id}`)?.number}</span> : <Braces size={14} aria-hidden />}
                         <span className="chat-tool-source-kind">{source.kind === 'mcp' ? 'MCP' : 'API'}</span>
                         <span className="chat-source-filename" style={ELLIPSIS}>{source.display_name ?? source.tool}</span>
                     </Button>
@@ -124,6 +127,7 @@ export function CitationsPopover({ citations, onOpenSource, toolSources = [], on
 interface CitationChipProps {
     citation: MessageCitation;
     index: number;
+    sourceNumber?: number;
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onOpenSource?: (citation: MessageCitation) => void;
@@ -136,7 +140,7 @@ const ELLIPSIS: CSSProperties = {
     whiteSpace: 'nowrap',
 };
 
-function CitationChip({ citation, index, open, onOpenChange, onOpenSource }: CitationChipProps): ReactNode {
+function CitationChip({ citation, index, sourceNumber = index + 1, open, onOpenChange, onOpenSource }: CitationChipProps): ReactNode {
     const { t: translateInterface } = useUiTranslation();
     const origin = citation.origin ?? 'primary';
     const palette = ORIGIN_PALETTE[origin] ?? ORIGIN_PALETTE.primary;
@@ -230,8 +234,8 @@ function CitationChip({ citation, index, open, onOpenChange, onOpenSource }: Cit
                 data-openable={canOpen ? 'true' : 'false'}
                 aria-label={
                     canOpen
-                        ? `Open source ${index + 1}: ${ariaTarget}`
-                        : `Citation ${index + 1}: ${ariaTarget}`
+                        ? `Open source ${sourceNumber}: ${ariaTarget}`
+                        : `Citation ${sourceNumber}: ${ariaTarget}`
                 }
                 aria-describedby={open ? popoverId : undefined}
                 title={citation.source_path ?? citation.title}
@@ -254,7 +258,7 @@ function CitationChip({ citation, index, open, onOpenChange, onOpenSource }: Cit
                         fontFamily: 'var(--font-mono)',
                     }}
                 >
-                    {index + 1}
+                    {sourceNumber}
                 </span>
                 <span className="chat-source-filename" style={{ ...ELLIPSIS, flex: '0 1 auto', fontSize: 12 }}>
                     {label}

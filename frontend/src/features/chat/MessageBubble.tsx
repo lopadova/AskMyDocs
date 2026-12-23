@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { useUiTranslation } from '../../lib/ui-locale';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icons';
-import { Markdown } from '../../lib/markdown';
+import { VerifiedAnswerBody } from './VerifiedAnswerBody';
+import { answerBlocks, type TurnSource } from './verified-turn';
 import { CitationsPopover } from './CitationsPopover';
 import { ToolSourceModal } from './ToolSourceModal';
 import type { ToolSource } from './chat.api';
@@ -55,6 +56,9 @@ export interface MessageBubbleProps {
     researchComplete?: boolean;
     researchActive?: boolean;
     orderLookup?: ReactNode;
+    turnSources?: Map<string, TurnSource>;
+    groupedInterim?: boolean;
+    onShowDetails?: () => void;
     /**
      * v4.5/W7 Tier 1 #2 — assistant-only. Wired by the parent
      * (ChatView) for the LAST assistant turn to `chat.regenerate()`.
@@ -111,6 +115,9 @@ export function MessageBubble({
     researchComplete = false,
     researchActive = false,
     orderLookup,
+    turnSources,
+    groupedInterim = false,
+    onShowDetails,
     onRegenerate,
     onBranch,
     onEditSubmit,
@@ -119,7 +126,7 @@ export function MessageBubble({
     onMcpAppMessage,
     onAgentArtifactSelection,
 }: MessageBubbleProps): ReactNode {
-    const { t } = useUiTranslation();
+    const { t, locale } = useUiTranslation();
     const isUser = message.role === 'user';
     const thinking = getReasoningSteps(message);
     const messageId = getMessageId(message);
@@ -200,18 +207,18 @@ export function MessageBubble({
         const verified = meta.grounding?.route === 'verified_research';
         const displaySources = citations.length > 0 || toolSources.length > 0;
         const body = <div data-testid={`chat-message-${messageId}-body`} className="chat-research-update-body">
-            <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
+            <VerifiedAnswerBody message={message} projectKey={projectKey} sources={turnSources} onOpenSource={onOpenSource} onOpenToolSource={typeof messageId === 'number' ? setOpenToolSource : undefined} />
         </div>;
         const sources = displaySources && (
             <details className="chat-research-update-details">
                 <summary>{t('Sources')} · {citations.length + toolSources.length}</summary>
                 <CitationsPopover citations={citations} onOpenSource={onOpenSource}
-                    toolSources={toolSources} onOpenToolSource={setOpenToolSource} />
+                    toolSources={toolSources} onOpenToolSource={setOpenToolSource} turnSources={turnSources} />
             </details>
         );
         return (
-            <div data-testid={`chat-message-${messageId}`} data-role="assistant" data-interim="true" className="chat-research-update">
-                {verified && researchComplete ? (
+            <div data-testid={`chat-message-${messageId}`} data-role="assistant" data-interim="true" className={groupedInterim ? "chat-research-update grouped" : "chat-research-update"}>
+                {groupedInterim ? <>{body}{!answerBlocks(message) && sources}</> : verified && researchComplete ? (
                     <details className="chat-research-update-details">
                         <summary>{t('Verified findings from the research')}</summary>
                         {body}
@@ -299,7 +306,7 @@ export function MessageBubble({
                         data-testid={`chat-message-${messageId}-body`}
                         className="chat-message-body"
                     >
-                        <Markdown source={textContent} project={projectKey ?? undefined} variant="answer" />
+                        <VerifiedAnswerBody message={message} projectKey={projectKey} sources={turnSources} onOpenSource={onOpenSource} onOpenToolSource={typeof messageId === 'number' ? setOpenToolSource : undefined} />
                         {streaming && <span className="caret" />}
                     </div>
                 )}
@@ -318,9 +325,9 @@ export function MessageBubble({
                   * guarding here protects against a future regression
                   * that surfaces stale citations under a refusal body.
                   */}
-                {!streaming && !isRefusal && (citations.length > 0 || toolSources.length > 0) && (
+                {!streaming && !isRefusal && (!onShowDetails || !answerBlocks(message)?.some((block) => block.sources.length > 0)) && (citations.length > 0 || toolSources.length > 0) && (
                     <CitationsPopover citations={citations} onOpenSource={onOpenSource}
-                        toolSources={toolSources} onOpenToolSource={setOpenToolSource} />
+                        toolSources={toolSources} onOpenToolSource={setOpenToolSource} turnSources={turnSources} />
                 )}
                 {openToolSource && typeof messageId === 'number' && (
                     <ToolSourceModal source={openToolSource} conversationId={conversationId} messageId={messageId}
@@ -345,6 +352,7 @@ export function MessageBubble({
                     <div className="chat-message-footer">
                         <div className="chat-message-controls">
                             {activityInfo}
+                            {onShowDetails && <Button variant="quiet" size="sm" onClick={onShowDetails}>{locale === 'it' ? 'Dettagli' : 'Details'}</Button>}
                             <MessageActions
                                 content={textContent}
                                 onRegenerate={onRegenerate}

@@ -21,6 +21,7 @@ export interface AgentActivityBarProps {
     embedded?: boolean;
     footerOnly?: boolean;
     answered?: boolean;
+    additionalDetails?: ReactNode;
     onOpenSource?: (citation: MessageCitation) => void;
     /** Render the answer with the compact activity action in its footer. */
     children?: (activityInfo: ReactNode) => ReactNode;
@@ -47,6 +48,7 @@ export function AgentActivityBar({
     instanceId,
     embedded = false,
     footerOnly = false,
+    additionalDetails,
     onOpenSource,
     children,
     answered = children !== undefined,
@@ -492,6 +494,7 @@ export function AgentActivityBar({
                 {isModalOpen && (
                     <div className="agent-activity-modal-body">
                         <AgentResearchTasks tasks={tasks} locale={locale} />
+                        {additionalDetails}
                         {renderTimeline()}
                     </div>
                 )}

@@ -1,4 +1,8 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { CheckCircle2, PanelRight } from 'lucide-react';
+import { ConversationDetails } from './ConversationDetails';
+import { isVerifiedUpdate, verifiedTurns, type VerifiedTurn } from './verified-turn';
+import './verified-conversation.css';
 import { useUiTranslation } from '../../lib/ui-locale';
 import { MessageBubble } from './MessageBubble';
 import { AgentActivityBar } from './AgentActivityBar';
@@ -127,7 +131,30 @@ export function MessageThread({
     onCancelAgent,
     onContinueAgent,
 }: MessageThreadProps): ReactNode {
-    const { t } = useUiTranslation();
+    const { t, locale } = useUiTranslation();
+    const italian = locale === 'it';
+    const turns = verifiedTurns(messages);
+    const latestAssistant = [...messages].reverse().find((message) => message.role === 'assistant' && getAgentRunId(message));
+    const latestRunId = activeAgentRunId && (sdkStatus === 'submitted' || sdkStatus === 'streaming')
+        ? activeAgentRunId : latestAssistant ? getAgentRunId(latestAssistant) : null;
+    const latestTurn = latestRunId ? turns.get(latestRunId) : undefined;
+    const [detailsChoice, setDetailsChoice] = useState<{ conversationId: number | null; runId: string; latestRunId: string | null; open: boolean } | null>(null);
+    const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100);
+    useEffect(() => {
+        const media = window.matchMedia?.('(min-width: 1100px)');
+        if (!media) return;
+        const update = () => setWide(media.matches);
+        update();
+        media.addEventListener('change', update);
+        return () => media.removeEventListener('change', update);
+    }, []);
+    const choice = detailsChoice?.conversationId === conversationId && detailsChoice.latestRunId === latestRunId ? detailsChoice : null;
+    const selectedTurn = choice?.open ? turns.get(choice.runId) ?? latestTurn : latestTurn;
+    const autoDetails = wide && Boolean(selectedTurn?.objects.size) && !(choice?.runId === selectedTurn?.runId && !choice?.open);
+    const showDetails = Boolean(selectedTurn && (choice?.open || autoDetails));
+    const detailsLabel = italian ? 'Dettagli' : 'Details';
+    const openDetails = (turn: VerifiedTurn) => setDetailsChoice({ conversationId, runId: turn.runId, latestRunId, open: true });
+    const closeDetails = () => { if (selectedTurn) setDetailsChoice({ conversationId, runId: selectedTurn.runId, latestRunId, open: false }); };
     const threadRef = useRef<HTMLDivElement>(null);
     const [observed, setObserved] = useState<{ conversationId: number | null; runs: Set<string> }>(
         () => ({ conversationId, runs: new Set() }),
@@ -204,6 +231,12 @@ export function MessageThread({
     });
 
     return (
+        <div className="chat-verified-layout">
+          <div className="chat-verified-main">
+            {latestTurn && (latestTurn.sources.size > 0 || latestTurn.objects.size > 0) && <div className="chat-verified-tools">
+                <Button variant="quiet" size="sm" leadingIcon={<PanelRight size={16} aria-hidden />} aria-expanded={showDetails}
+                    onClick={() => showDetails ? closeDetails() : openDetails(latestTurn)}>{detailsLabel}</Button>
+            </div>}
         <section
             ref={threadRef}
             onScroll={(event) => {
@@ -288,6 +321,7 @@ export function MessageThread({
                         record(event);
                     }
                     const orphanRibbons = new Set<string>();
+                    const renderedUpdates = new Set<string>();
 
                     return messages.map((m, i) => {
                         const isLast = i === messages.length - 1;
@@ -295,6 +329,10 @@ export function MessageThread({
                         const mid = getMessageId(m);
                         const numericId = typeof mid === 'number' ? mid : null;
                         const metadata = m.metadata as MessageMetadata | null | undefined;
+                        const turn = getAgentRunId(m) ? turns.get(getAgentRunId(m)!) : undefined;
+                        const grouped = m.role === 'assistant' && turn && metadata?.session_interim;
+                        if (grouped && (turn.final || renderedUpdates.has(turn.runId))) return null;
+                        if (grouped) renderedUpdates.add(turn.runId);
                         const replyTo = metadata?.reply_to_user_message_id;
                         const preceding = messages[i - 1];
                         const currentRun = getAgentRunId(m);
@@ -348,11 +386,25 @@ export function MessageThread({
                             <AgentActivityBar events={activity} active={!hasFinalAnswer && runActive}
                                 awaitingConfirmation={!hasFinalAnswer && runPaused} answered={hasFinalAnswer || m.role === 'assistant'}
                                 onCancel={noop} onContinue={noop} instanceId={`message-${String(mid)}`}
-                                onOpenSource={onOpenSource} footerOnly>
+                                onOpenSource={onOpenSource} footerOnly additionalDetails={turn?.updates.length ? <details className="chat-verified-activity">
+                                    <summary>{italian ? 'Risultati intermedi della ricerca' : 'Intermediate research findings'} · {turn.updates.length}</summary>
+                                    {renderUpdates(true)}
+                                </details> : undefined}>
                                 {render}
                             </AgentActivityBar>
                         );
 
+                        const renderUpdates = (expanded: boolean) => turn && turn.updates.length > 0 && (
+                            <div className="chat-verified-turn" data-testid={`verified-turn-${turn.runId}`}>
+                                {!expanded && <header><strong>{italian ? 'Risposta in preparazione' : 'Answer in progress'}</strong>
+                                    <span role="status"><CheckCircle2 size={15} aria-hidden />{runActive
+                                        ? (italian ? 'Informazioni verificate · ricerca in corso' : 'Verified information · searching')
+                                        : (italian ? 'Informazioni verificate' : 'Verified information')}</span></header>}
+                                {turn.updates.map((update) => <MessageBubble key={getMessageId(update)} conversationId={conversationId}
+                                    projectKey={projectKey} message={update} groupedInterim={isVerifiedUpdate(update)} researchComplete={expanded}
+                                    researchActive={runActive} turnSources={turn.sources} onOpenSource={onOpenSource} />)}
+                            </div>
+                        );
                         const renderMessage = (activityInfo: ReactNode = null) => (
                             <MessageBubble
                                 conversationId={conversationId}
@@ -362,7 +414,9 @@ export function MessageThread({
                                 researchComplete={hasFinalAnswer}
                                 researchActive={runActive && !hasFinalAnswer}
                                 activityInfo={activityInfo}
-                                orderLookup={m.role === 'assistant' && !metadata?.session_interim ? orders : undefined}
+                                orderLookup={m.role === 'assistant' && !metadata?.session_interim && !turn?.objects.size ? orders : undefined}
+                                turnSources={turn?.sources}
+                                onShowDetails={m.role === 'assistant' && turn && (turn.sources.size > 0 || turn.objects.size > 0) ? () => openDetails(turn) : undefined}
                                 onRegenerate={regenerateHandler}
                                 onBranch={branchHandler}
                                 onEditSubmit={editHandler}
@@ -379,7 +433,13 @@ export function MessageThread({
                                 {originalQuestion && m.role === 'assistant' && (
                                     <p className="chat-reply-context">{getTextContent(originalQuestion)}</p>
                                 )}
-                                {m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
+                                {m.role === 'assistant' && !metadata?.session_interim && turn && turn.updates.length > 0 && activity.length === 0 && (
+                                    <details className="chat-verified-activity" data-testid={`verified-activity-${turn.runId}`}>
+                                        <summary>{italian ? 'Risultati intermedi della ricerca' : 'Intermediate research findings'} · {turn.updates.length}</summary>
+                                        {renderUpdates(true)}
+                                    </details>
+                                )}
+                                {grouped ? renderUpdates(false) : m.role === 'assistant' && !metadata?.session_interim && activity.length > 0
                                     ? withHistory(renderMessage) : renderMessage()}
                                 {m.role === 'user' && !hasFinalAnswer && orders}
                                 {showUnderQuestion && withHistory((information) => renderRibbon(hasFinalAnswer ? undefined : information))}
@@ -391,6 +451,10 @@ export function MessageThread({
                 })()}
             </div>
         </section>
+          </div>
+          {showDetails && selectedTurn && conversationId !== null && <ConversationDetails key={`${conversationId}:${selectedTurn.runId}`} turn={selectedTurn} conversationId={conversationId}
+              mobile={!wide} onClose={closeDetails} onOpenSource={onOpenSource} />}
+        </div>
     );
 }
 
