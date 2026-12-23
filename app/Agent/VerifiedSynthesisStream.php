@@ -73,14 +73,27 @@ final class VerifiedSynthesisStream
                 $index = $indices[0];
                 $label = $this->claims[$index]['item_name'];
                 $plain = trim(str_replace('**', '', $raw));
-                if (count($indices) !== 1 || ($this->covered && $index <= array_key_last($this->covered))
-                    || ! preg_match('/^'.preg_quote($label, '/').'(?:\s|[,:.—–-])(.{12,})$/iuD', $plain)) {
+                // The host owns the label. An alternative name in the body must be
+                // attributed to the actual sheet, never silently mapped to a sibling.
+                $wrongItem = false;
+                foreach ($this->claims as $other => $item) {
+                    if ($other !== $index && preg_match('/^'.preg_quote($item['item_name'], '/').'(?:\s|[,:.—–-]|$)/iu', $plain)
+                        && ! preg_match('/^'.preg_quote($label, '/').'(?:\s|[,:.—–-])/iu', $plain)) {
+                        $wrongItem = true;
+                        break;
+                    }
+                }
+                if ($wrongItem || count($indices) !== 1 || ($this->covered && $index <= array_key_last($this->covered))
+                    || mb_strlen($plain) < 12 || mb_strtolower($plain) === mb_strtolower($label)) {
                     $this->rejected = true;
                     continue;
                 }
+                if (! preg_match('/^'.preg_quote($label, '/').'(?:\s|[,:.—–-])/iu', $plain)) {
+                    $raw = '**'.$label.'** — '.$plain;
+                }
             }
             $evidence = implode("\n", array_column($selected, 'text'));
-            if (isset($label)) $evidence = $label."\n".$evidence;
+            if (isset($this->claims[0]['item_name'])) $evidence = $label."\n".$evidence;
             $codes = array_merge([], ...array_values(array_column($selected, 'case_codes')));
             $computedCount = preg_match('/^\d+ (?:record distinti verificati|distinct verified records)$/iuD', trim($raw, " *.\n"));
             if ($computedCount ? ! VerifiedRecordCounts::supports($raw, $this->counts, $indices)

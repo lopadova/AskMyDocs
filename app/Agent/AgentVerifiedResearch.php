@@ -549,7 +549,8 @@ final readonly class AgentVerifiedResearch
                 $messages[] = ['role' => 'assistant', 'content' => 'Source '.($i + 1).' — '.$claim['item_name']."\n".$claim['text']];
             }
             $messages[] = ['role' => 'user', 'content' => 'Answer in '.$context->locale.'. The sources are the exact requested selection from the previous list in order. '
-                .'Write exactly one short paragraph per source, in order, even for more than five sources. Start with **exact item name** then explain its purpose and a practical use. '
+                .'Write one sentence per source in order, maximum 20 words each. Explain what it does concretely, no generic benefits or implied audiences. '
+                .'The host adds the catalog label. Do not write a heading. When the sheet names a different product, explicitly say the sheet presents that name and its purpose, never assume equivalence. '
                 .'For comparisons use the same criteria and highlight the distinguishing purpose of each item. Cite only its own source at the end, e.g. [[F:1]]. '
                 .'No introduction or conclusion. If information is missing skip that item and end with [[PARTIAL]].'];
         } elseif ($italianManual) {

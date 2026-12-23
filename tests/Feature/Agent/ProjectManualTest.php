@@ -335,6 +335,7 @@ final class ProjectManualTest extends TestCase
         }
     }
 
+    #[TestWith(['alias'])]
     #[TestWith(['seven'])]
     #[TestWith(['all'])]
     #[TestWith(['wrong'])]
@@ -345,7 +346,7 @@ final class ProjectManualTest extends TestCase
         Queue::fake();
         Http::preventStrayRequests();
         $actor = $this->actor();
-        $doc = $this->document('Orbit product overview', 'Orbit gestisce gli ordini e organizza le spedizioni.');
+        $doc = $this->document('Orbit product overview', ($mode === 'alias' ? 'Altair' : 'Orbit').' gestisce gli ordini e organizza le spedizioni.');
         $this->document('Alpha product overview', 'Alpha gestisce le presenze dei dipendenti.');
         $this->document('Private product overview', 'Restricted', restricted: true);
         $extra = $mode === 'seven' ? ['Pico', 'Quartz', 'Red', 'Site', 'Tune'] : [];
@@ -364,13 +365,14 @@ final class ProjectManualTest extends TestCase
         $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function ($system, $messages, $options) use ($mode, $doc, $actor, $extra) {
             $this->assertStringNotContainsString('Private', json_encode($messages));
             $this->assertStringNotContainsString('Beta', json_encode($messages));
-            $this->assertStringContainsString('Orbit gestisce', json_encode($messages));
+            $this->assertStringContainsString($mode === 'alias' ? 'Altair gestisce' : 'Orbit gestisce', json_encode($messages));
             if ($mode === 'revoked') {
                 KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
                     'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
             }
             $draft = $mode === 'ordinal' ? '**Orbit** gestisce gli ordini. [[F:1]]'
                 : "**Alpha** gestisce le presenze. [[F:1]]\n\n**Orbit** gestisce gli ordini. ".($mode === 'wrong' ? '[[F:1]]' : '[[F:2]]');
+            if ($mode === 'alias') $draft = "Gestisce le presenze dei dipendenti. [[F:1]]\n\nLa scheda presenta Altair per gestire gli ordini. [[F:2]]";
             foreach ($extra as $i => $name) $draft .= "\n\n**".$name.'** genera report di vendita. [[F:'.($i + 3).']]';
             foreach (mb_str_split($draft, 5) as $delta) ($options['on_text_delta'])($delta);
             return new \App\Ai\AiResponse($draft, 'fake', 'fake-agent', finishReason: 'stop');
@@ -381,6 +383,7 @@ final class ProjectManualTest extends TestCase
         $this->assertSame(in_array($mode, ['wrong', 'revoked']) ? 'partial' : 'completed', $run->status, $run->error_code ?? '');
         $answer = $run->result_json['response'];
         $this->assertSame($mode === 'revoked' ? 0 : (in_array($mode, ['ordinal', 'wrong']) ? 1 : 2 + count($extra)), count($answer['citations']));
+        if ($mode === 'alias') $this->assertStringContainsString('**Orbit** — La scheda presenta Altair', $answer['answer']);
         if ($mode === 'wrong') $this->assertStringContainsString('non verificata per Orbit', $answer['answer']);
         if ($mode === 'revoked') $this->assertStringNotContainsString('Orbit', json_encode($answer));
         if ($mode === 'all' || $extra) $this->assertSame(2 + count($extra), $run->events()->where('type', 'synthesis.snapshot')->count());
