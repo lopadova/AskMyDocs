@@ -163,6 +163,16 @@ final class VerifiedSynthesisStream
         return $out;
     }
 
+    public static function supportedValues(string $text, string $source): bool
+    {
+        return array_diff(self::values($text), self::values($source)) === [];
+    }
+
+    public static function sameValues(string $first, string $second): bool
+    {
+        return self::supportedValues($first, $second) && self::supportedValues($second, $first);
+    }
+
     private static function values(string $text): array
     {
         // Keep identifiers, times and amounts intact. Accept 185,00 for 185, but not 1850 or 185,01.

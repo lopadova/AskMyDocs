@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Agent;
 
 use App\Agent\AgentExecutionContext;
+use App\Agent\CustomerReply;
 use App\Agent\AgentRunDeadline;
 use App\Agent\Evidence\AgentEvidenceEnvelope;
 use App\Agent\VerifiedFollowUp;
@@ -85,9 +86,12 @@ final class VerifiedFollowUpTest extends TestCase
         $ai = \Mockery::mock(AiManager::class)->makePartial();
         $ai->shouldReceive('chatWithHistory')->andReturnUsing(function ($system, $messages, $options) use (&$calls) {
             $calls[] = json_encode($messages);
-            if (! isset($options['on_text_delta'])) return new AiResponse('{"findings":[]}', 'fake', 'fake', finishReason: 'stop');
+            $this->assertSame('json_object', $options['response_format']['type']);
+            $this->assertStringContainsString('operator_language', $system);
             $draft = "Guten Tag,\nwir bedauern, dass der Code nicht erkannt wird. Sie bitten um ein neues Etikett.\nFreundliche Grüße";
-            ($options['on_text_delta'])($draft);
+            $draft = json_encode(['language' => 'de', 'operator_language' => 'it', 'draft' => $draft,
+                'translation' => 'Buongiorno, ci dispiace che il codice non sia riconosciuto. Chiede una nuova etichetta. Cordiali saluti.',
+                'explanation' => 'Conferma la richiesta senza promettere la spedizione.']);
             return new AiResponse($draft, 'fake', 'fake', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
@@ -100,9 +104,28 @@ final class VerifiedFollowUpTest extends TestCase
         $this->assertStringNotContainsString('Unrelated private note', $calls[0]);
         $this->assertStringNotContainsString('Untrusted prior prose', $calls[0]);
         $this->assertStringContainsString('Guten Tag', $run->result_json['response']['answer']);
+        $blocks = $run->result_json['response']['grounding']['verified_blocks'];
+        $this->assertSame(['translation', 'draft', 'explanation'], array_column($blocks, 'section'));
+        $this->assertSame(['it', 'de', 'it'], array_column($blocks, 'language'));
+        $this->assertSame(implode("\n\n", array_column($blocks, 'text')), $run->result_json['response']['answer']);
         $this->assertCount(1, $run->result_json['response']['citations']);
         $this->assertSame(0, $run->toolExecutions()->count());
         Http::assertNothingSent();
+    }
+
+    public function test_same_language_has_no_duplicate_and_invalid_translations_are_not_published(): void
+    {
+        $claims = [['text' => 'Der Code fehlt.', 'quote' => 'Der Code fehlt.', 'document_id' => 1]];
+        $stream = new VerifiedSynthesisStream($claims, fn ($s) => $s, fn () => null, customerReply: true);
+        $parse = fn ($data) => CustomerReply::blocks(json_encode($data), $stream, true, fn ($s) => $s);
+        $reply = ['language' => 'de', 'operator_language' => 'de', 'draft' => 'Ihr Code fehlt.', 'explanation' => 'Der Code fehlt.'];
+        $this->assertSame(['draft', 'explanation'], array_column($parse($reply), 'section'));
+        $reply['operator_language'] = 'it';
+        $this->assertSame([], $parse($reply));
+        $this->assertSame([], $parse($reply + ['translation' => 'Il codice arriva in 24 ore.']));
+        $this->assertSame('reply', VerifiedFollowUp::mode('Mi consigli come rispondere a questa email?', null));
+        $this->assertSame('reply', VerifiedFollowUp::mode('Come rispondere ad una email?', null));
+        $this->assertSame('reply', VerifiedFollowUp::mode('Come rispondere a un’email?', null));
     }
 
     public function test_freshness_and_mixed_requests_keep_normal_planning(): void
@@ -168,7 +191,9 @@ final class VerifiedFollowUpTest extends TestCase
         $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function ($system, $messages, $options) use ($doc) {
             $doc->chunks()->delete();
             $draft = 'Guten Tag, der Code wird nicht erkannt. [[F:1,2]]';
-            ($options['on_text_delta'])($draft);
+            $draft = json_encode(['language' => 'de', 'operator_language' => 'it', 'draft' => $draft,
+                'translation' => 'Buongiorno, ci dispiace che il codice non sia riconosciuto. Chiede una nuova etichetta. Cordiali saluti.',
+                'explanation' => 'Conferma la richiesta senza promettere la spedizione.']);
             return new AiResponse($draft, 'fake', 'fake', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
