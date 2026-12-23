@@ -21,6 +21,27 @@ use Tests\TestCase;
  */
 class OpenRouterProviderTest extends TestCase
 {
+    public function test_verified_synthesis_consumes_one_native_stream_with_usage_and_routing(): void
+    {
+        $this->setupConfig();
+        Http::preventStrayRequests();
+        $sse = '';
+        foreach (['First ', 'paragraph.', ' Next.'] as $delta) {
+            $sse .= 'data: '.json_encode(['model' => 'demo/model', 'choices' => [['index' => 0, 'delta' => ['content' => $delta]]]])."\n\n";
+        }
+        $sse .= 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":8}}'."\n\ndata: [DONE]\n\n";
+        Http::fake(['openrouter.ai/*' => Http::response($sse, 200, ['Content-Type' => 'text/event-stream'])]);
+        $parts = [];
+        $result = $this->provider()->chat('System', 'Question', ['model' => 'demo/model', 'provider' => ['sort' => 'price'],
+            'on_text_delta' => function (string $delta) use (&$parts) { $parts[] = $delta; }]);
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => $r['stream'] && $r['provider']['sort'] === 'price' && $r['usage']['include']);
+        self::assertSame(['First ', 'paragraph.', ' Next.'], $parts);
+        self::assertSame(implode('', $parts), $result->content);
+        self::assertSame(20, $result->totalTokens);
+        self::assertSame('stop', $result->finishReason);
+    }
+
     public function test_economical_routing_caps_reach_both_sdk_and_strict_http_requests(): void
     {
         $this->setupConfig();

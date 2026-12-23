@@ -9,6 +9,10 @@ use Laravel\Ai\Embeddings;
 use Laravel\Ai\Messages\AssistantMessage;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Streaming\Events\Error;
+use Laravel\Ai\Streaming\Events\StreamEnd;
+use Laravel\Ai\Streaming\Events\StreamStart;
+use Laravel\Ai\Streaming\Events\TextDelta;
 
 /**
  * Shared adapter logic for the native-driver `laravel/ai` SDK providers
@@ -66,13 +70,24 @@ trait SdkChat
 
         $agent = $this->makeSdkAgent($systemPrompt, $this->mapHistoryToSdkMessages($history), $options);
 
-        $sdkResponse = $agent->prompt(
-            $last['content'],
-            [],
-            $this->name(),
-            $this->resolveTextModel($options),
-            isset($options['timeout']) ? max(1, (int) min($options['timeout'], $this->config['timeout'] ?? $options['timeout'])) : ($this->config['timeout'] ?? null),
-        );
+        $timeout = isset($options['timeout']) ? max(1, (int) min($options['timeout'], $this->config['timeout'] ?? $options['timeout'])) : ($this->config['timeout'] ?? null);
+        $model = $this->resolveTextModel($options);
+        if (($options['on_text_delta'] ?? null) instanceof \Closure) {
+            // Consume once so SDK usage listeners, model routing and tenant budgets stay on the normal path.
+            $stream = $agent->stream($last['content'], [], $this->name(), $model, $timeout);
+            $reason = null;
+            foreach ($stream as $event) {
+                if ($event instanceof StreamStart) $model = $event->model;
+                if ($event instanceof TextDelta) ($options['on_text_delta'])($event->delta);
+                if ($event instanceof Error) throw new \RuntimeException('Synthesis stream failed.');
+                if ($event instanceof StreamEnd) $reason = $event->reason;
+            }
+            $usage = $stream->usage;
+            return new AiResponse($stream->text ?? '', $this->name(), (string) $model,
+                $usage->promptTokens, $usage->completionTokens, $usage->promptTokens + $usage->completionTokens,
+                finishReason: $reason ?? 'error');
+        }
+        $sdkResponse = $agent->prompt($last['content'], [], $this->name(), $model, $timeout);
 
         return $this->toAiResponse($sdkResponse);
     }
