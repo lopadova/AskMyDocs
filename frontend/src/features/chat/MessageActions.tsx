@@ -4,6 +4,7 @@ import { Icon } from '../../components/Icons';
 
 export interface MessageActionsProps {
     content: string;
+    hideCopy?: boolean;
     onRegenerate?: () => void;
     onBranch?: () => void;
 }
@@ -16,7 +17,7 @@ export interface MessageActionsProps {
  * User-message editing is handled directly in MessageBubble (the edit
  * button lives on the bubble itself, not in this shared actions row).
  */
-export function MessageActions({ content, onRegenerate, onBranch }: MessageActionsProps): ReactNode {
+export function MessageActions({ content, onRegenerate, onBranch, hideCopy }: MessageActionsProps): ReactNode {
     const [copied, setCopied] = useState(false);
 
     const onCopy = async () => {
@@ -36,7 +37,7 @@ export function MessageActions({ content, onRegenerate, onBranch }: MessageActio
 
     return (
         <div data-testid="chat-message-actions" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <Button
+            {!hideCopy && <Button
                 type="button"
                 variant="quiet"
                 size="sm"
@@ -48,7 +49,7 @@ export function MessageActions({ content, onRegenerate, onBranch }: MessageActio
                 title="Copy message"
             >
                 {copied ? <Icon.Check size={12} /> : <Icon.Copy size={12} />}
-            </Button>
+            </Button>}
             {onRegenerate && (
                 <Button
                     type="button"

@@ -61,7 +61,12 @@ export function verifiedTurns(messages: RenderableMessage[]): Map<string, Verifi
 
 export function answerBlocks(message: RenderableMessage) {
     const grounding = messageMetadata(message)?.grounding;
-    const blocks = grounding?.route === 'verified_research' ? grounding.verified_blocks : undefined;
+    const blocks = grounding?.verified_blocks;
+    if (grounding?.route === 'verified_composition' && grounding.status === 'grounded' && Array.isArray(blocks)) {
+        const layout = blocks.map((block) => block?.section).join(',');
+        if (!['translation,draft,explanation', 'draft,explanation'].includes(layout)
+            || !blocks.every((block) => /^[a-z]{2,3}$/.test(block?.language ?? ''))) return null;
+    } else if (grounding?.route !== 'verified_research') return null;
     return Array.isArray(blocks) && blocks.length > 0 && blocks.every((block) => typeof block.text === 'string' && Array.isArray(block.sources))
         && blocks.map((block) => block.text).join('\n\n') === getTextContent(message) ? blocks : null;
 }

@@ -41,3 +41,10 @@
 .conversation-details-drawer > .conversation-details-body { flex: 1 1 auto; }
 .conversation-detail-source .ui-button-label { display: flex; align-items: flex-start; gap: 6px; white-space: normal; }
 .chat-citation-number { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--grad-accent); color: #0a0a14; font-size: 10px; font-weight: 600; }
+
+.reply-section { display: grid; gap: .55rem; min-width: 0; overflow-wrap: anywhere; }
+.reply-section > header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; font-size: .875rem; }
+.reply-section > header strong span { color: var(--fg-2); font-weight: 400; }
+.reply-section > div { white-space: pre-wrap; line-height: 1.6; }
+.reply-draft { border: 1px solid var(--panel-border); border-inline-start: 3px solid var(--accent-a); background: var(--bg-2); border-radius: 12px; padding: clamp(12px, 2vw, 20px); }
+.reply-section + .verified-inline-sources { margin-top: .35rem; }

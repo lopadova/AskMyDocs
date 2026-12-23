@@ -355,6 +355,7 @@ export function MessageBubble({
                             {onShowDetails && <Button variant="quiet" size="sm" onClick={onShowDetails}>{locale === 'it' ? 'Dettagli' : 'Details'}</Button>}
                             <MessageActions
                                 content={textContent}
+                                hideCopy={answerBlocks(message)?.some((block) => block.section === 'draft')}
                                 onRegenerate={onRegenerate}
                                 onBranch={onBranch}
                             />

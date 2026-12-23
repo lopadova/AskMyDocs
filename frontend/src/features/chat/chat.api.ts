@@ -203,6 +203,8 @@ export interface CitationDocument {
 }
 
 export interface VerifiedAnswerBlock {
+    section?: 'translation' | 'draft' | 'explanation';
+    language?: string;
     text: string;
     sources: string[];
 }

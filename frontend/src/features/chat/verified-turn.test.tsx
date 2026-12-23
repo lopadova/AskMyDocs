@@ -96,3 +96,44 @@ describe('Verified conversation presentation', () => {
         expect(within(block).queryByRole('button')).not.toBeInTheDocument();
     });
 });
+
+describe('Customer reply', () => {
+    const draft = 'Guten Tag,\n\nwir verstehen Ihre Anfrage.\nFreundliche Grüße';
+    function reply(translated = true) {
+        const blocks = [
+            ...translated ? [{ section: 'translation' as const, language: 'it', text: 'Buongiorno, comprendiamo la richiesta.' }] : [],
+            { section: 'draft' as const, language: 'de', text: draft },
+            { section: 'explanation' as const, language: translated ? 'it' : 'de', text: 'Motivazione interna' },
+        ].map(block => ({ ...block, sources: ['document:21'] }));
+        return msg(8, 'assistant', blocks.map(b => b.text).join('\n\n'), { agent_run_id: run, citations: [doc],
+            grounding: { route: 'verified_composition', status: 'grounded', verified_blocks: blocks } });
+    }
+    it('copies just the recipient text by keyboard and preserves source links on mobile', async () => {
+        const { default: userEvent } = await import('@testing-library/user-event');
+        const keyboard = userEvent.setup();
+        const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+        const view = renderConversation([user, reply()], 360);
+        const body = screen.getByTestId('chat-message-8-body');
+        expect([...body.querySelectorAll<HTMLElement>('section [lang]')].map(e => e.lang)).toEqual(['it', 'de', 'it']);
+        expect(body.querySelector('.reply-draft [lang]')?.textContent).toBe(draft);
+        const button = within(body).getByRole('button', { name: /copy reply|copia risposta/i });
+        button.focus();
+        await keyboard.keyboard('{Enter}');
+        expect(copy).toHaveBeenCalledWith(draft);
+        expect(within(body).getByText(/copied|copiata/i)).toBeInTheDocument();
+        fireEvent.click(within(body).getAllByTitle(doc.title)[0]);
+        expect(view.onOpenSource).toHaveBeenCalledWith(doc);
+        copy.mockRestore();
+    });
+    it('omits translation when unnecessary and reports clipboard errors', async () => {
+        const { default: userEvent } = await import('@testing-library/user-event');
+        userEvent.setup();
+        const copy = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+        renderConversation([user, reply(false)], 1280);
+        const body = screen.getByTestId('chat-message-8-body');
+        expect(body.querySelectorAll('section')).toHaveLength(2);
+        fireEvent.click(within(body).getByRole('button', { name: /copy reply|copia risposta/i }));
+        expect(await within(body).findByRole('alert')).toBeInTheDocument();
+        copy.mockRestore();
+    });
+});
