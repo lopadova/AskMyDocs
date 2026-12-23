@@ -7,6 +7,23 @@ use PHPUnit\Framework\TestCase;
 
 final class VerifiedSynthesisTest extends TestCase
 {
+    public function test_computed_counts_require_distinct_verified_keys_same_collection_and_all_sources(): void
+    {
+        $claims = [];
+        foreach (['Blue', 'Blue', 'Green', 'Other', 'Unbound'] as $i => $code) {
+            $claims[] = ['tool_execution_id' => $i === 3 ? 9 : 8, 'record_path' => 'rows.'.$i, 'text' => $code,
+                'record_fields' => ['code' => $code]];
+        }
+        $groups = \App\Agent\VerifiedRecordCounts::groups($claims, static fn ($claim) => [
+            'identity_fields' => ['code'], 'record' => $claim['text'] === 'Unbound' ? [] : $claim['record_fields']]);
+        self::assertSame([['count' => 2, 'findings' => [1, 3]]], $groups);
+        $stream = new VerifiedSynthesisStream($claims, fn ($v) => $v, fn () => null, $groups);
+        self::assertCount(1, $stream->parse('2 record distinti verificati [[F:1,3]]'));
+        self::assertSame([], $stream->parse('2 record distinti verificati [[F:1]]'));
+        self::assertSame([], $stream->parse('3 record distinti verificati [[F:1,2,3]]'));
+        self::assertSame([], $stream->parse('Totale 2 EUR [[F:1,3]]'));
+    }
+
     private function stream(array &$published): VerifiedSynthesisStream
     {
         return new VerifiedSynthesisStream([

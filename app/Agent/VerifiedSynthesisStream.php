@@ -16,7 +16,7 @@ final class VerifiedSynthesisStream
 
     public function covered(): array { return array_keys($this->covered); }
 
-    public function __construct(private readonly array $claims, private readonly \Closure $mask, private readonly \Closure $publish) {}
+    public function __construct(private readonly array $claims, private readonly \Closure $mask, private readonly \Closure $publish, private readonly array $counts = []) {}
 
     public function push(string $delta): void
     {
@@ -71,7 +71,9 @@ final class VerifiedSynthesisStream
             $selected = array_intersect_key($this->claims, array_flip($indices));
             $evidence = implode("\n", array_column($selected, 'text'));
             $codes = array_merge([], ...array_values(array_column($selected, 'case_codes')));
-            if (array_diff(self::values($raw), self::values($evidence), $codes)) {
+            $computedCount = preg_match('/^\d+ (?:record distinti verificati|distinct verified records)$/iuD', trim($raw, " *.\n"));
+            if ($computedCount ? ! VerifiedRecordCounts::supports($raw, $this->counts, $indices)
+                : array_diff(self::values($raw), self::values($evidence), $codes)) {
                 $this->rejected = true;
                 continue;
             }

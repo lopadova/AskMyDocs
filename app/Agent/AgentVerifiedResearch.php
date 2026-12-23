@@ -325,11 +325,18 @@ final readonly class AgentVerifiedResearch
         if (! in_array($toolName, ['search_knowledge_base', 'list_knowledge_documents'], true) || ! $this->enabled($run)) return false;
         $intent = $this->intent($run);
         $anchors = $this->documentSubjectAnchors($run);
-        if ($anchors === [] || $intent->manualSelection !== [] || $intent->asksToReadSource()) return false;
+        if ($intent->manualSelection !== [] || $intent->asksToReadSource()) return false;
         $observed = array_filter($completed, static fn ($action) => ($action['status'] ?? null) === 'completed'
             && in_array($action['tool'] ?? null, ['search_knowledge_base', 'list_knowledge_documents'], true));
         if ($observed === []) return false;
         $executions = $run->toolExecutions()->whereIn('id', array_column($observed, 'execution_id'))->get(['tool_name', 'arguments_json']);
+        if ($anchors === []) {
+            // Different limits, filters, pages and new searches must still run.
+            foreach ($executions->where('tool_name', $toolName) as $execution) {
+                if ($execution->arguments_json === $arguments) return true;
+            }
+            return false;
+        }
         $query = trim((string) ($arguments['query'] ?? ''));
         $searches = $executions->where('tool_name', 'search_knowledge_base')->values();
         $catalogs = $executions->where('tool_name', 'list_knowledge_documents')->values();
@@ -520,8 +527,18 @@ final readonly class AgentVerifiedResearch
         $messages[] = ['role' => 'user', 'content' => 'Now answer the original user question in '.$context->locale
             .'. Start with the direct answer. Cover every requested detail once. Use concise paragraphs with short bold labels when useful. '
             .'Separate reports, requests, promises and current records. Translate quotations faithfully, attribute differing accounts and explain uncertainty only where needed. '
-            .'For comparisons include both verified values and state how they differ. If asked for a judgment, explain it using the numbered facts. '
+            .'Group by the requested attribute, preserve distinct entities and state the scope. For comparisons include both verified values and state how they differ. If asked for a judgment, explain it using the numbered facts. '
             .'Cite each paragraph with its supporting finding numbers. End with [[PARTIAL]] only if a requested detail could not be established.'];
+        $counts = [];
+        if (! $manual && preg_match('/\b(?:quant[ie]|conteggio|how many|count)\b/iu', $question)) {
+            $counts = VerifiedRecordCounts::groups($claims, fn ($claim) => $this->bindApi($run, $safe, $claim));
+            if ($counts) {
+                $messages[array_key_last($messages)]['content'] .= ' Scoped counts of distinct verified records by finding number: '
+                    .json_encode($counts, JSON_THROW_ON_ERROR)
+                    .'. Only use a relevant group. Cite every listed finding. Write the count in a separate paragraph exactly as “N record distinti verificati” or “N distinct verified records”. '
+                    .'Explain what they represent separately. Never infer the entire population or filtered totals from a sample.';
+            }
+        }
         $italianManual = $manual && str_starts_with($this->intent($run)->language ?? $context->locale, 'it');
         if ($italianManual) {
             $messages = [...$history, ['role' => 'user', 'content' => $question]];
@@ -566,7 +583,7 @@ final readonly class AgentVerifiedResearch
                 app(AgentRunControl::class)->ensureActive($run);
                 if ($read($run->fresh())[1] !== $claims) throw new \DomainException('Evidence changed.');
                 $this->events->publish($run, 'synthesis.snapshot', data: ['text' => $text]);
-            });
+            }, $counts);
         try {
             if (! app(AgentRunDeadline::class)->skip($run, 'verified_research_compose', 8)) {
                 $this->events->publish($run, 'synthesis.writing');
