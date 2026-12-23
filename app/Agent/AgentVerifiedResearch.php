@@ -549,6 +549,12 @@ final readonly class AgentVerifiedResearch
             $messages[] = ['role' => 'user', 'content' => 'Rispondi in italiano alla domanda «'.$question.'». '
                 .'Se chiedo lo scopo, spiega subito a cosa serve, poi descrivi gli usi concreti con i nomi dei moduli pertinenti, senza istruzioni di configurazione. '
                 .'Chiudi ogni paragrafo con i numeri delle sole fonti che lo sostengono nel formato [[F:1]].'];
+            if (($this->intent($run)->focus['aspect'] ?? '') === 'overview' && count(array_unique(array_column($claims, 'document_id'))) === 1) {
+                $messages[array_key_last($messages)]['content'] .= ' Per questa panoramica scrivi UN SOLO paragrafo di due o tre frasi brevi, senza andare a capo. '
+                    .'Inizia con il nome del prodotto e lo scopo concreto, poi indica una funzione specifica per ciascun modulo pertinente. '
+                    .'Evita premesse, slogan, vantaggi generici e formule come “tra i moduli pertinenti”. '
+                    .'Usa un solo marcatore finale, includendo tutti i passaggi usati nello stesso marcatore.';
+            }
         } elseif ($manual) {
             $messages[array_key_last($messages)]['content'] .= ' Explain the purpose and practical uses for an overview. Avoid setup steps unless requested. '
                 .'Use plain language without mentioning findings or the manual selection process. If the excerpts do not answer the question, state the gap and end with [[PARTIAL]].';

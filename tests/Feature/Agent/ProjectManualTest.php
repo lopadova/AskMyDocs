@@ -214,6 +214,12 @@ final class ProjectManualTest extends TestCase
                 $this->assertStringContainsString('esclusivamente in italiano', $system);
                 $this->assertStringContainsString('Rispondi in italiano', end($messages)['content']);
                 $this->assertStringContainsString('Fonte 1', $messages[1]['content']);
+                if ($scenario === 'quick') {
+                    $this->assertStringContainsString('UN SOLO paragrafo', end($messages)['content']);
+                }
+                if ($scenario === 'invoices') {
+                    $this->assertStringNotContainsString('UN SOLO paragrafo', end($messages)['content']);
+                }
                 if ($scenario === 'midstream') {
                     KnowledgeDocumentAcl::create(['tenant_id' => 'acme', 'knowledge_document_id' => $doc->id,
                         'subject_type' => 'user', 'subject_id' => (string) $actor->id, 'permission' => 'view', 'effect' => 'deny']);
