@@ -159,6 +159,12 @@ trait SdkChat
         if ($this->name() === 'openrouter' && is_array($options['provider'] ?? null)) {
             $providerOptions['provider'] = $options['provider'];
         }
+        // Match the explicit reasoning budget already used for OpenRouter extraction.
+        // Omitting it can consume the whole output allowance before the first text delta.
+        if ($this->name() === 'openrouter' && ($options['on_text_delta'] ?? null) instanceof \Closure
+            && is_array($options['reasoning'] ?? null)) {
+            $providerOptions['reasoning'] = $options['reasoning'];
+        }
         return new SdkAnonymousAgent(
             instructions: $systemPrompt,
             messages: $messages,

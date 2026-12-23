@@ -33,9 +33,10 @@ class OpenRouterProviderTest extends TestCase
         Http::fake(['openrouter.ai/*' => Http::response($sse, 200, ['Content-Type' => 'text/event-stream'])]);
         $parts = [];
         $result = $this->provider()->chat('System', 'Question', ['model' => 'demo/model', 'provider' => ['sort' => 'price'],
+            'reasoning' => ['effort' => 'none'],
             'on_text_delta' => function (string $delta) use (&$parts) { $parts[] = $delta; }]);
         Http::assertSentCount(1);
-        Http::assertSent(fn (Request $r) => $r['stream'] && $r['provider']['sort'] === 'price' && $r['usage']['include']);
+        Http::assertSent(fn (Request $r) => $r['stream'] && $r['reasoning']['effort'] === 'none' && $r['provider']['sort'] === 'price' && $r['usage']['include']);
         self::assertSame(['First ', 'paragraph.', ' Next.'], $parts);
         self::assertSame(implode('', $parts), $result->content);
         self::assertSame(20, $result->totalTokens);
