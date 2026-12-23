@@ -231,6 +231,10 @@ final class WidgetOrchestratorService
             $systemPrompt .= "\nAnswer only the active focus. If needs_clarification is true, ask the supplied clarification without inventing facts or calling tools. Earlier assistant prose is not evidence.";
             $systemPrompt .= "\n".\App\Services\Chat\QuestionAction::ANSWER_INSTRUCTIONS;
         }
+        $request = $turn?->args_json['content'] ?? null;
+        if (is_string($request) && $request !== '') {
+            $systemPrompt .= \App\Agent\AnswerTemplate::hint($request, (string) $session->tenant_id, $session->project_key);
+        }
         $baseMessages = $this->buildMessages($session);
         $navigateAllowlist = $this->navigateAllowlist($session);
 

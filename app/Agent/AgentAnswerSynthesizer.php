@@ -395,7 +395,7 @@ final readonly class AgentAnswerSynthesizer
             $repairSpan = $diagnostics->begin($run, 'synthesis.repair', ['operation' => 'claim_repair']);
             try {
                 $repairResponse = $diagnostics->measure($run, 'provider.synthesis', fn () => $this->ai->chatWithHistory(
-                    $this->repairSystemPrompt($context),
+                    $this->repairSystemPrompt($context).AnswerTemplate::forTurn($question, $context),
                     [[
                         'role' => 'user',
                         'content' => json_encode([
@@ -493,7 +493,7 @@ final readonly class AgentAnswerSynthesizer
                     throw new \RuntimeException('finalization_deadline');
                 }
                 $focusedResponse = $diagnostics->measure($run, 'provider.synthesis', fn () => $this->ai->chatWithHistory(
-                    $this->systemPrompt($context),
+                    $this->systemPrompt($context).AnswerTemplate::forTurn($question, $context),
                     [[
                         'role' => 'user',
                         'content' => json_encode([
@@ -731,7 +731,7 @@ final readonly class AgentAnswerSynthesizer
         ?AgentRun $run = null, ?string $parentSpanId = null, bool $followUpCorrection = false, ?array $researchContract = null): AiResponse
     {
         $evidence = $outcome->evidence->jsonSerialize();
-        $system = $this->systemPrompt($context);
+        $system = $this->systemPrompt($context).AnswerTemplate::forTurn($question, $context);
         $sessionFinal = $run?->usesSessionEvidence() ?? false;
         if ($sessionFinal) {
             $system .= <<<'PROMPT'
@@ -1078,7 +1078,7 @@ PROMPT;
         $model = app(AgentAnswerModel::class)->synthesis($context, true);
 
         return app(ProviderDiagnostics::class)->measure($run, 'provider.synthesis', fn () => $this->ai->chatWithHistory(
-            $system,
+            $system.AnswerTemplate::forTurn($question, $context),
             [['role' => 'user', 'content' => json_encode([
                 'question' => $question, 'locale' => $context->locale, 'tasks' => $understanding['subquestions'] ?? [],
                 'turn_context' => \App\Services\Chat\Reasoning\PromptConversationContext::turn($turnContext, sourceEvidenceOnly: true),

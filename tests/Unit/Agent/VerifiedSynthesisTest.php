@@ -24,6 +24,15 @@ final class VerifiedSynthesisTest extends TestCase
         self::assertSame([], $stream->parse('Totale 2 EUR [[F:1,3]]'));
     }
 
+    public function test_list_template_keeps_the_sign_and_never_duplicates_the_item_label(): void
+    {
+        $claims = [['item_name' => 'Sample', 'document_id' => 42, 'text' => 'Temperature -5 degrees']];
+        $stream = new VerifiedSynthesisStream($claims, static fn ($value) => $value, static fn () => null);
+        $this->assertSame([['text' => '**Sample** — -5 degrees in storage.', 'sources' => ['document:42']]],
+            $stream->parse('**Sample** — -5 degrees in storage. [[F:1]]'));
+        $this->assertSame([], $stream->parse('Sample 5 degrees in storage. [[F:1]]'));
+    }
+
     private function stream(array &$published): VerifiedSynthesisStream
     {
         return new VerifiedSynthesisStream([

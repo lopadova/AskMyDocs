@@ -88,9 +88,17 @@ final class VerifiedSynthesisStream
                     $this->rejected = true;
                     continue;
                 }
-                if (! preg_match('/^'.preg_quote($label, '/').'(?:\s|[,:.—–-])/iu', $plain)) {
-                    $raw = '**'.$label.'** — '.$plain;
+                // Render a consistent heading even when the model repeats the item name.
+                $body = $plain;
+                if (preg_match('/^('.preg_quote($label, '/').')(?:\s*[:—–]\s*|\s+-\s+|\s+|[,.]\s+)/iu', $plain, $prefix)) {
+                    $label = $prefix[1];
+                    $body = substr($plain, strlen($prefix[0]));
                 }
+                if (mb_strlen($body) < 12) {
+                    $this->rejected = true;
+                    continue;
+                }
+                $raw = '**'.$label.'** — '.$body;
             }
             $evidence = implode("\n", array_column($selected, 'text'));
             if (isset($this->claims[0]['item_name'])) $evidence = $label."\n".$evidence;

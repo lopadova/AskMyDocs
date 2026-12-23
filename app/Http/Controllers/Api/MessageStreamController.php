@@ -262,6 +262,8 @@ class MessageStreamController extends Controller
             [
                 'projectKey' => $projectKey,
                 'fewShotExamples' => $fewShotExamples,
+                'layoutQuestion' => $question,
+                'layoutTenant' => (string) $conversation->tenant_id,
                 'retrievalInvestigation' => $investigationResult->answerPromptContext(),
                 // Recap from the PREVIOUS turn — mirrors MessageController;
                 // keeps the two conversational surfaces in lockstep (same

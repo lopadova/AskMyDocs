@@ -194,6 +194,8 @@ class KbChatController extends Controller
             'expanded' => $result->expanded,
             'rejected' => $result->rejected,
             'projectKey' => $projectKey,
+            'layoutQuestion' => $question,
+            'layoutTenant' => (string) $tenants->current(),
             'retrievalInvestigation' => $investigationResult->answerPromptContext(),
         ])->render();
 

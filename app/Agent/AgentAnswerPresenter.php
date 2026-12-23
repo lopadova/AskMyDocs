@@ -191,7 +191,7 @@ final readonly class AgentAnswerPresenter
             }
             if (isset($memo['new'])) {
                 $model = app(AgentAnswerModel::class)->presentation($context);
-                $response = $diagnostics->measure($run, 'provider.presentation', fn () => $this->ai->chatWithHistory($this->prompt($context), [['role' => 'user',
+                $response = $diagnostics->measure($run, 'provider.presentation', fn () => $this->ai->chatWithHistory($this->prompt($context).AnswerTemplate::forTurn($question, $context), [['role' => 'user',
                     'content' => json_encode($input, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]],
                     array_filter(['model' => $model, 'temperature' => 0, 'tools' => [$this->tool()],
                         'tool_choice' => ['type' => 'function', 'function' => ['name' => 'present_verified_answer']]],

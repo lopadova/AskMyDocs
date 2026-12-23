@@ -48,6 +48,9 @@ If you can answer SOME parts but not others, answer ONLY the answerable parts an
 Never present an undocumented assumption as a fact. If you cannot cite a chunk for a claim, omit the claim entirely — the current date/time line above is the only exception: you may use it for time-relative reasoning without citing a specific chunk.
 
 ## Response Format
+@if(isset($layoutQuestion, $layoutTenant))
+{!! \App\Agent\AnswerTemplate::hint($layoutQuestion, $layoutTenant, $projectKey ?? null, partial: !empty($retrievalInvestigation['partial'])) !!}
+@endif
 
 Use rich formatting to make answers clear and scannable:
 

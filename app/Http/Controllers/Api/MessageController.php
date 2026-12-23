@@ -266,6 +266,8 @@ class MessageController extends Controller
             [
                 'projectKey' => $projectKey,
                 'fewShotExamples' => $fewShotExamples,
+                'layoutQuestion' => $question,
+                'layoutTenant' => (string) $conversation->tenant_id,
                 'retrievalInvestigation' => $investigationResult->answerPromptContext(),
                 // The recap from the PREVIOUS turn — this turn's own update
                 // (below, after the assistant message is saved) only takes

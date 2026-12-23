@@ -215,6 +215,7 @@ final class ProjectManualTest extends TestCase
                 $this->assertStringContainsString('Rispondi in italiano', end($messages)['content']);
                 $this->assertStringContainsString('Fonte 1', $messages[1]['content']);
                 if ($scenario === 'quick') {
+                    $this->assertStringContainsString('Answer layout (overview)', $system);
                     $this->assertStringContainsString('UN SOLO paragrafo', end($messages)['content']);
                 }
                 if ($scenario === 'invoices') {
@@ -363,6 +364,7 @@ final class ProjectManualTest extends TestCase
                 ...$first->input_json, 'question' => $q, 'user_message_id' => $next->id]])->save();
         $ai = \Mockery::mock(\App\Ai\AiManager::class)->makePartial();
         $ai->shouldReceive('chatWithHistory')->once()->andReturnUsing(function ($system, $messages, $options) use ($mode, $doc, $actor, $extra) {
+            $this->assertSame(1, substr_count($system, 'Answer layout (items)'));
             $this->assertStringNotContainsString('Private', json_encode($messages));
             $this->assertStringNotContainsString('Beta', json_encode($messages));
             $this->assertStringContainsString($mode === 'alias' ? 'Altair gestisce' : 'Orbit gestisce', json_encode($messages));
