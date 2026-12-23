@@ -189,6 +189,7 @@ final class VerifiedFollowUpTest extends TestCase
         $stream = new VerifiedSynthesisStream($claims, fn ($text) => $text, fn () => null, customerReply: true);
         $this->assertSame([], $stream->parse('Guten Tag, der Code wird nicht erkannt.'));
         $this->assertSame([], $stream->parse('Code und Etikett in 24 Stunden.'));
+        $this->assertSame([], $stream->parse('Code und Etikett. Bitte versuchen Sie eine andere Annahmestelle.'));
         $this->assertSame([], $stream->parse('Code und Etikett [[F:3]]'));
         $this->assertCount(1, $stream->parse("Guten Tag,\n\nder Code wurde nicht erkannt. Sie benötigen ein neues Etikett."));
         $this->assertSame([0, 1], $stream->covered());

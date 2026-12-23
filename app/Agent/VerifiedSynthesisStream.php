@@ -52,8 +52,14 @@ final class VerifiedSynthesisStream
         }
         // A single-source draft is one block. Attach its sole document locally
         // only if the text retains a distinctive term from each verified passage.
-        if ($this->customerReply && ! str_contains($content, '[[') && $this->claims
-            && count(array_unique(array_column($this->claims, 'document_id'))) === 1) {
+        $singleReply = $this->customerReply && $this->claims && count(array_unique(array_column($this->claims, 'document_id'))) === 1;
+        if ($singleReply) {
+            if (preg_match('/\b(?:bitte (?:prüfen|versuchen|wenden|senden|teilen|stellen|kontrollieren)|(?:prüfen|versuchen|wenden|kontaktieren|schicken) sie|please (?:try|check|contact|send)|(?:provi|verifichi|contatti|invii) (?:a|il|la|un|una)|le consigliamo)\b/iu', $content)) {
+                $this->rejected = true;
+                return [];
+            }
+        }
+        if ($singleReply && ! str_contains($content, '[[')) {
             foreach ($this->claims as $claim) {
                 preg_match_all('/\b\pL{4,}\b/u', mb_strtolower($claim['quote'] ?? ''), $words);
                 $terms = array_diff($words[0], ['bitte', 'nicht', 'wird', 'habe', 'kann', 'leider', 'eine', 'senden', 'neues',

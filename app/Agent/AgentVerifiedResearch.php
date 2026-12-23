@@ -568,6 +568,16 @@ final readonly class AgentVerifiedResearch
             .'Separate reports, requests, promises and current records. Translate quotations faithfully, attribute differing accounts and explain uncertainty only where needed. '
             .'Group by the requested attribute, preserve distinct entities and state the scope. For comparisons include both verified values and state how they differ. If asked for a judgment, explain it using the numbered facts. '
             .'Cite each paragraph with its supporting finding numbers. End with [[PARTIAL]] only if a requested detail could not be established.'];
+        if (! $composition && ! $manual && count($claims) <= 6
+            && preg_match('/\b(?:chiede|segnala|asks|reports)\b/iu', $question)
+            && ! preg_match('/\b(?:codic[ei]|numer[oi]|import[oi]|quanto|code|number|amount|when|quando)\b/iu', $question)
+            && count(array_column($claims, 'document_id')) === count($claims)
+            && count(array_unique(array_column($claims, 'document_id'))) === 1
+            && preg_match('/\b(?:e-?mail|messaggio|posta|message|correspondence)\b/iu', $question)) {
+            $messages[array_key_last($messages)]['content'] .= ' For this single message, translate the issue and request into '.$context->locale
+                .'. Use one short paragraph, no headings, numbers, codes or quotations. Preserve the distinction between what happened and what is requested. '
+                .'End the paragraph with exactly this combined citation if all findings are used: [[F:'.implode(',', range(1, count($claims))).']].';
+        }
         $counts = [];
         if (! $manual && preg_match('/\b(?:quant[ie]|conteggio|how many|count)\b/iu', $question)) {
             $counts = VerifiedRecordCounts::groups($claims, fn ($claim) => $this->bindApi($run, $safe, $claim));
