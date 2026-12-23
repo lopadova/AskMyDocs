@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, PanelRight } from 'lucide-react';
 import { ConversationDetails } from './ConversationDetails';
-import { isVerifiedUpdate, verifiedTurns, type VerifiedTurn } from './verified-turn';
+import { isVerifiedUpdate, synthesisStatus, visibleUpdates, verifiedTurns, type VerifiedTurn } from './verified-turn';
 import './verified-conversation.css';
 import { useUiTranslation } from '../../lib/ui-locale';
 import { MessageBubble } from './MessageBubble';
@@ -398,9 +398,9 @@ export function MessageThread({
                             <div className="chat-verified-turn" data-testid={`verified-turn-${turn.runId}`}>
                                 {!expanded && <header><strong>{italian ? 'Risposta in preparazione' : 'Answer in progress'}</strong>
                                     <span role="status"><CheckCircle2 size={15} aria-hidden />{runActive
-                                        ? (italian ? 'Informazioni verificate · ricerca in corso' : 'Verified information · searching')
+                                        ? synthesisStatus(events.at(-1)?.type, italian)
                                         : (italian ? 'Informazioni verificate' : 'Verified information')}</span></header>}
-                                {turn.updates.map((update) => <MessageBubble key={getMessageId(update)} conversationId={conversationId}
+                                {(expanded ? turn.updates : visibleUpdates(turn.updates)).map((update) => <MessageBubble key={getMessageId(update)} conversationId={conversationId}
                                     projectKey={projectKey} message={update} groupedInterim={isVerifiedUpdate(update)} researchComplete={expanded}
                                     researchActive={runActive} turnSources={turn.sources} onOpenSource={onOpenSource} />)}
                             </div>

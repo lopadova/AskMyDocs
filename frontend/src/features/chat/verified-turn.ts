@@ -65,3 +65,22 @@ export function answerBlocks(message: RenderableMessage) {
     return Array.isArray(blocks) && blocks.length > 0 && blocks.every((block) => typeof block.text === 'string' && Array.isArray(block.sources))
         && blocks.map((block) => block.text).join('\n\n') === getTextContent(message) ? blocks : null;
 }
+
+export function visibleUpdates(updates: RenderableMessage[]) {
+    for (let index = updates.length - 1; index >= 0; index--) {
+        const message = updates[index];
+        if (isVerifiedUpdate(message) && messageMetadata(message)?.grounding?.reason === 'verified_draft'
+            && answerBlocks(message) !== null) return updates.slice(index);
+    }
+    return updates;
+}
+
+export function synthesisStatus(type: string | undefined, italian: boolean) {
+    switch (type) {
+        case 'synthesis.reviewing': return italian ? 'Ricontrollo la corrispondenza' : 'Reviewing correspondence';
+        case 'synthesis.writing': return italian ? 'Preparo la risposta' : 'Writing the answer';
+        case 'synthesis.verifying': return italian ? 'Verifico dati e citazioni' : 'Checking facts and citations';
+        case 'synthesis.repairing': return italian ? 'Completo la risposta' : 'Refining the answer';
+        default: return italian ? 'Informazioni verificate · ricerca in corso' : 'Verified information · searching';
+    }
+}

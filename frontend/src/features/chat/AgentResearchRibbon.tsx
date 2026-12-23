@@ -1,3 +1,4 @@
+import { synthesisStatus } from './verified-turn';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Button } from '../../components/Button';
@@ -232,6 +233,8 @@ function researchStatus(
     locale: 'it' | 'en',
 ): string {
     if (state !== 'active') return activityStage(events.at(-1), state, locale).title;
+    const phase = events.at(-1)?.type;
+    if (phase?.startsWith('synthesis.') && phase !== 'synthesis.started') return synthesisStatus(phase, locale === 'it');
     const calls = pendingCalls(events);
     const names = [...new Set(calls.map((call) => {
         const name = typeof call.data.mcp_server_name === 'string' ? call.data.mcp_server_name : toolNameFor(call);

@@ -30,6 +30,17 @@ function renderConversation(messages: Message[], width: number, onOpenSource = v
 }
 
 describe('Verified conversation presentation', () => {
+    it('replaces findings with a supported provisional answer and retains later evidence', () => {
+        const draft = msg(5, 'assistant', final.content, { ...final.metadata!, session_interim: true,
+            grounding: { ...final.metadata!.grounding!, reason: 'verified_draft' } });
+        const view = renderConversation([user, first, draft], 1400);
+        const turn = screen.getByTestId(`verified-turn-${run}`);
+        expect(turn).not.toHaveTextContent(first.content);
+        expect(turn).toHaveTextContent('Your order has shipped.');
+        view.replace([user, first, draft, second]);
+        expect(turn).toHaveTextContent(second.content);
+    });
+
     it('updates one response, keeps source numbers stable and replaces interim content with the final answer', () => {
         const view = renderConversation([user, first], 1400);
         const turn = screen.getByTestId(`verified-turn-${run}`);
