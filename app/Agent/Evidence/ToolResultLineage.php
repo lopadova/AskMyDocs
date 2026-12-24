@@ -123,7 +123,9 @@ final class ToolResultLineage
             });
             $specific = array_diff(array_intersect($identifiers, $all), $context['root_identifiers']);
             if ($specific !== [] && array_intersect($specific, $context['identifiers']) === []) return false;
-            $anchored = $anchored || array_intersect($identifiers, $context['root_identifiers']) !== [];
+            $anchored = $anchored || array_intersect($identifiers, $context['root_identifiers']) !== []
+                || (isset($context['item_reference']) && in_array($context['item_reference'], $identifiers, true)
+                    && ! array_diff($identifiers, $context['identifiers']));
         }
 
         return $anchored;
@@ -157,33 +159,67 @@ final class ToolResultLineage
         $identifier = $this->identifier($value);
         if (! EvidenceProjector::isProductBarcodeField($argumentPath) || $identifier === null || ! EvidenceProjector::isProductBarcode($identifier)
             || $identifier !== $this->identifier(data_get($resolved, $argumentPath))) return null;
-        $matches = [];
+        // A follow-up may obtain a fresh measurement using an item from authorized
+        // session evidence. Never take the measurement itself from the old observation.
+        $parents = [];
         foreach ($completed as $action) {
-            if (($action['status'] ?? null) !== 'completed' || ! is_int($action['execution_id'] ?? null)) continue;
-            $parent = $this->observation($evidence, $action['execution_id']);
+            if (($action['status'] ?? null) === 'completed' && is_int($action['execution_id'] ?? null)) {
+                $parents[$action['execution_id']] = true;
+            }
+        }
+        foreach ($evidence['api_tools'] ?? [] as $source) {
+            if (($source['session_context'] ?? false) && is_int($source['execution_id'] ?? null)) {
+                $parents[$source['execution_id']] ??= false;
+            }
+        }
+        $matches = [];
+        foreach ($parents as $execution => $live) {
+            $parent = $this->observation($evidence, $execution);
             if ($parent === null || ! $this->intact($parent)) continue;
+            $local = [];
             foreach (EvidenceProjector::records($parent) as $entry) {
-                $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$matches, $parent, $entry, $identifier, $argumentPath): void {
-                    if ($depth > 12 || count($matches) > 1) return;
+                $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$local, $parent, $entry, $identifier, $argumentPath, $live): void {
+                    if ($depth > 12 || count($local) > 1) return;
                     foreach ($record as $field => $fieldValue) {
                         $path = $prefix === '' ? (string) $field : $prefix.'.'.$field;
                         if (is_array($fieldValue)) {
                             $walk($fieldValue, $path, $depth + 1);
                         } elseif (EvidenceProjector::isProductBarcodeField((string) $field) && $this->identifier($fieldValue) === $identifier && $this->exactPath($path)) {
                             $item = $this->barcodeItem($parent, $entry['path'], $path);
-                            $key = $parent['execution_id'].':'.($item['path'] ?? $path);
-                            if (! isset($matches[$key]) || strlen($path) < strlen($matches[$key]['source_path'])) {
-                                $matches[$key] = ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
-                                    'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)];
+                            if (! $live && $item === null) continue;
+                            $key = $item['path'] ?? $path;
+                            if (! isset($local[$key]) || strlen($path) < strlen($local[$key]['binding']['source_path'])) {
+                                $local[$key] = ['identity' => $this->itemIdentity($parent, $entry, $item),
+                                    'binding' => ['parent_execution_id' => $parent['execution_id'], 'parent_evidence_hash' => $parent['evidence_hash'],
+                                        'source_path' => $path, 'argument_path' => $argumentPath, 'value_hash' => hash('sha256', $identifier)]];
                             }
                         }
                     }
                 };
                 $walk($entry['record'], $entry['path'] === '$' ? '' : $entry['path']);
-                if (count($matches) > 1) return null;
+                if (count($local) > 1) return null;
             }
+            if ($local) $matches[(int) $live][] = reset($local);
         }
-        return count($matches) === 1 ? reset($matches) : null;
+        $rows = $matches[1] ?? $matches[0] ?? [];
+        if (! $rows) return null;
+        // List and detail endpoints can return the very same order line. Only
+        // collapse across executions, never across items within an observation.
+        foreach (array_slice($rows, 1) as $row) {
+            if ($row['identity'] === null || $row['identity'] !== $rows[0]['identity']) return null;
+        }
+        return $rows[0]['binding'];
+    }
+
+    private function itemIdentity(array $parent, array $entry, ?array $item): ?array
+    {
+        if (! isset($item['reference_field'])) return null;
+        $reference = $parent['presentation']['field_aliases']['reference'] ?? null;
+        $ids = EvidenceProjector::identityFields($entry['record'], $parent['presentation']['identity_fields'] ?? []);
+        $root = $this->identifier($ids[$reference ?? ''] ?? (count($ids) === 1 ? reset($ids) : null));
+        $sku = $this->identifier(data_get($parent['result'], $item['path'].'.'.$item['reference_field']));
+        $variant = isset($item['variant_field']) ? $this->identifier(data_get($parent['result'], $item['path'].'.'.$item['variant_field'])) : null;
+        return $root && $sku ? [$root, $sku, $variant] : null;
     }
 
     /** Multiple barcode aliases are one identity only inside the same declared item. */
@@ -195,7 +231,8 @@ final class ToolResultLineage
             $pattern = str_replace('\*', '[0-9]+', preg_quote($collection['path'], '/'));
             if (preg_match('/^('.$prefix.$pattern.')\./D', $sourcePath, $match) === 1) {
                 $reference = $collection['fields']['reference'] ?? null;
-                return ['path' => $match[1], 'reference_field' => $this->exactPath($reference) ? $reference : null];
+                $variant = $collection['fields']['variant'] ?? null;
+                return ['path' => $match[1], 'variant_field' => $this->exactPath($variant) ? $variant : null, 'reference_field' => $this->exactPath($reference) ? $reference : null];
             }
         }
         return null;

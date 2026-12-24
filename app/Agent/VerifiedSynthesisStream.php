@@ -155,6 +155,17 @@ final class VerifiedSynthesisStream
                     continue 2;
                 }
             }
+            // Do not let a cited stock observation disappear behind wording such
+            // as "availability unknown" or the ordered quantity. Fall back to the row.
+            $observations = array_filter($selected, static fn ($c) => isset($c['inventory_field']));
+            if ($observations || (array_column($this->claims, 'inventory_field')
+                && preg_match('/\b(?:stock|inventory|giacenz[ae]|disponibilit[àa]|availability)\b/iu', $raw))) {
+                if (! $observations || array_filter($observations, static fn ($c) =>
+                    ! self::supportedValues((string) $c['record_fields'][$c['inventory_field']], $raw))) {
+                    $this->rejected = true;
+                    continue;
+                }
+            }
             $sources = VerifiedAnswerPresentation::references($selected);
             if (! $sources) return [];
             $this->covered += array_fill_keys($indices, true);

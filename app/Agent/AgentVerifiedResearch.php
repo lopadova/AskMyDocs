@@ -203,16 +203,22 @@ final readonly class AgentVerifiedResearch
         if (! is_string($stockField) || ! is_numeric($record[$stockField] ?? null) || ! is_finite((float) $record[$stockField])) return null;
         $barcodes = array_filter(EvidenceProjector::identityFields($record, $bound['identity_fields'] ?? []),
             static fn ($value, $field) => EvidenceProjector::isProductBarcodeField((string) $field) && EvidenceProjector::isProductBarcode($value), ARRAY_FILTER_USE_BOTH);
-        if (count($barcodes) !== 1) return null;
+        if (count(array_unique(array_map('strval', $barcodes))) !== 1) return null;
         $dependencies = $bound['dependency_context'] ?? [];
         $requested = false;
         foreach (($intent->subquestions ?: [$intent->focus]) as $index => $task) {
             if (! $intent->requiresCurrentObservationFor($index)) continue;
             $roles = array_map(fn ($field) => is_string($field) ? $this->fieldWords($field) : '', $task['fields'] ?? []);
-            if (array_intersect($roles, ['stock', 'stock availability', 'inventory', 'inventory availability', 'availability', 'giacenza', 'disponibilità', 'disponibilita', 'available quantity']) === []) continue;
-            $ids = $task['identifiers'] ?? [];
+            if (! preg_grep('/\b(?:stock|inventory|available quantity|availability|giacenz[ae]|disponibilit[àa])\b/iu', $roles)) continue;
+            $ids = ($task['identifiers'] ?? []) ?: $intent->targetIdentifiers();
             $requested = $requested || array_intersect(array_map('strval', $barcodes), $ids) !== []
                 || (new ToolResultLineage)->matches($dependencies, $ids);
+        }
+        if (! $requested && preg_match('/\b(?:stock|inventory|giacenz[ae]|disponibilit[àa] (?:effettiva|a magazzino))\b/iu', $this->question($run))) {
+            $ids = $intent->targetIdentifiers() ?: EvidenceProjector::literalCodeCandidates($this->question($run));
+            $requested = (new ToolResultLineage)->matches($dependencies, $ids)
+                || array_intersect(array_map('strval', $barcodes), $ids) !== []
+                || ($ids === [] && count($dependencies) === 1 && isset($dependencies[0]['item_reference']));
         }
         if (! $requested) return null;
         $barcodeField = array_key_first($barcodes);
@@ -230,7 +236,8 @@ final readonly class AgentVerifiedResearch
         $text = $product.($italian ? ': giacenza' : ': stock availability').$location.' = '.$record[$stockField].'.';
         $text = $this->masker->maskForDisplay($text, $locale);
         $verified = $this->grounding->validate($this->question($run), $safe, [[...$identity, 'text' => $text, 'quote' => $bound['quote']]]);
-        return $verified['valid'] ? [...$verified['claims'][0], 'record_fields' => $fields, 'lineage' => $this->lineage($bound), 'verification' => 'literal_record_fields'] : null;
+        return $verified['valid'] ? [...$verified['claims'][0], 'record_fields' => $fields, 'lineage' => $this->lineage($bound),
+            'verification' => 'literal_record_fields', 'inventory_field' => $stockField] : null;
     }
 
     /** Publish the order lines explicitly requested by the user from the declared item contract. */
@@ -716,6 +723,13 @@ final readonly class AgentVerifiedResearch
                         $missing = $manual ? [] : array_diff_key($claims, array_flip($stream->covered()));
                         foreach ($missing as $claim) {
                             $blocks[] = ['text' => $claim['text'], 'sources' => VerifiedAnswerPresentation::references([$claim])];
+                        }
+                    }
+                    if (! $stream->rejected() && ! $composition) {
+                        foreach (array_diff_key($claims, array_flip($stream->covered())) as $claim) {
+                            if (isset($claim['inventory_field'])) {
+                                $blocks[] = ['text' => $claim['text'], 'sources' => VerifiedAnswerPresentation::references([$claim])];
+                            }
                         }
                     }
                     $displayBlocks = $blocks;
@@ -1269,7 +1283,13 @@ final readonly class AgentVerifiedResearch
                 if (isset($seen[$key])) continue;
                 $bound = $this->bindApi($run, $safe, $identity);
                 if (! isset($bound['record'])) continue;
-                if ($this->literalCoversRequestedFields($intent, $bound, $identity, $existing, \App\Support\SupportedLocale::catalog($context->locale))) {
+                // A typed inventory observation is already fully projected. Re-extraction
+                // could turn zero into a missing value or duplicate the same measurement.
+                $inventory = array_filter($existing, static fn ($claim) => isset($claim['inventory_field'])
+                    && $claim['tool_execution_id'] === $identity['tool_execution_id'] && $claim['record_path'] === $identity['record_path']);
+                $inventoryOnly = $inventory && ! array_diff(array_keys($bound['record']),
+                    [...array_keys(reset($inventory)['record_fields']), 'dataInvio']);
+                if ($inventoryOnly || $this->literalCoversRequestedFields($intent, $bound, $identity, $existing, \App\Support\SupportedLocale::catalog($context->locale))) {
                     $covered[] = $key;
                     continue;
                 }

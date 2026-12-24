@@ -740,7 +740,7 @@ final class AgentMessageControllerTest extends TestCase
         $literalFact = 'U999999 · Stato SPEDITO · Totale 245 USD';
         $barcode = 8057807017696;
         $orderFacts = ['Il cliente dell’ordine U999999 è Cliente Demo, indirizzo di spedizione Via Prova 1.', $itemLiteral ? 'Nell’ordine U999999: Codice SKU1, Sneaker bianca, variante 40, quantità 1.' : 'L’articolo SKU1 è stato ordinato in quantità 1.'];
-        $stockFact = $stockLiteral ? 'SKU1 (Barcode '.$barcode.'): giacenza nel magazzino 1 = 0.' : 'Per SKU1 la giacenza nel magazzino 1 è 0.';
+        $stockFact = 'SKU1 (Barcode '.$barcode.'): giacenza nel magazzino 1 = 0.';
         $connector = \Padosoft\AskMyDocsConnectorApi\Models\ApiConnector::create(['tenant_id' => 'acme', 'project_key' => 'crm', 'name' => 'Gescat QA', 'is_active' => true]);
         foreach ([['gescat_cerca_ordini', 'orders', 'order', 'ord_codiceweb', ['ord_codiceweb']],
             ['get_giacenze_by_barcode', 'stock', 'articolo', 'barcode', []]] as [$name, $endpoint, $path, $parameter, $identities]) {
@@ -911,7 +911,7 @@ final class AgentMessageControllerTest extends TestCase
         }
         $stockClaim = $claims[array_key_last($claims)];
         $this->assertSame(0, $stockClaim['record_fields']['giacenza']);
-        if ($stockLiteral) $this->assertSame('literal_record_fields', $stockClaim['verification']);
+        $this->assertSame('literal_record_fields', $stockClaim['verification']);
         $this->assertCount(1, $stockClaim['lineage']);
         $this->assertCount(1, $run->toolExecutions()->where('tool_name', 'get_giacenze_by_barcode')->sole()->result_meta_json['argument_bindings']);
     }

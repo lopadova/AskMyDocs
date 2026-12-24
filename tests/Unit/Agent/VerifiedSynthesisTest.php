@@ -7,6 +7,19 @@ use PHPUnit\Framework\TestCase;
 
 final class VerifiedSynthesisTest extends TestCase
 {
+    public function test_zero_observation_cannot_be_replaced_by_order_quantity_or_an_unknown(): void
+    {
+        $claims = [
+            ['tool_execution_id' => 1, 'text' => 'Quantity ordered 1.'],
+            ['tool_execution_id' => 2, 'text' => 'Stock 0.', 'inventory_field' => 'available', 'record_fields' => ['available' => 0]],
+        ];
+        $stream = new VerifiedSynthesisStream($claims, fn ($v) => $v, fn () => null);
+        self::assertSame([], $stream->parse('Giacenza non disponibile. [[F:1]]'));
+        self::assertSame([], $stream->parse('Stock 1. [[F:1,2]]'));
+        self::assertSame([], $stream->parse('Unknown. [[F:2]]'));
+        self::assertCount(1, $stream->parse('Giacenza 0. [[F:2]]'));
+    }
+
     public function test_computed_counts_require_distinct_verified_keys_same_collection_and_all_sources(): void
     {
         $claims = [];

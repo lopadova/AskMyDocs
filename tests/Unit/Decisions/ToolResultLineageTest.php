@@ -197,6 +197,36 @@ final class ToolResultLineageTest extends TestCase
         $this->assertSame([], $service->capture($args, $args, $completed, ['api_tools' => [$parent]]));
     }
 
+    public function test_inventory_follows_a_single_variant_across_list_detail_and_session(): void
+    {
+        $barcode = 8057807017696;
+        $row = ['reference' => 'DOC-42', 'lines' => [['sku' => 'SKU1', 'variant' => 'M', 'ean' => $barcode]]];
+        $tools = [];
+        foreach ([10, 11] as $id) {
+            $tool = $this->observation($id, ['rows' => [$row]]);
+            $tool['presentation']['record_collections'] = [['role' => 'items', 'path' => 'lines.*',
+                'fields' => ['reference' => 'sku', 'variant' => 'variant']]];
+            $tools[] = $tool;
+        }
+        $completed = [['execution_id' => 10, 'status' => 'completed'], ['execution_id' => 11, 'status' => 'completed']];
+        $args = ['barcode' => (string) $barcode];
+        $link = new ToolResultLineage;
+        $bindings = $link->capture($args, $args, $completed, ['api_tools' => $tools]);
+        $this->assertCount(1, $bindings);
+        $child = $this->observation(12, ['rows' => [['IDArtCod' => $barcode, 'giacenza' => 0]]], []);
+        $child['arguments'] = ['barcode' => '[CARD]'];
+        $child['argument_bindings'] = $bindings;
+        $contexts = $link->contexts(['api_tools' => $tools], $child, 'rows.0', 'tenant-a', 'project-a');
+        $this->assertTrue($link->matches($contexts, ['SKU1']));
+        $this->assertFalse($link->matches($contexts, ['SKU1', 'DOC-43']));
+        $this->assertSame([], $link->capture($args, $args, [], ['api_tools' => $tools]));
+        $tools[0]['session_context'] = true;
+        $this->assertSame($bindings, $link->capture($args, $args, [], ['api_tools' => $tools]));
+        $tools[1]['result']['rows'][0]['lines'][0]['variant'] = 'L';
+        $tools[1]['evidence_hash'] = hash('sha256', json_encode($tools[1]['result']));
+        $this->assertSame([], $link->capture($args, $args, $completed, ['api_tools' => $tools]));
+    }
+
     public function test_leading_zero_identifiers_are_not_conflated_with_numbers(): void
     {
         $e = $this->fixture('0007654321098765');
