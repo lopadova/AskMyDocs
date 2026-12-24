@@ -432,6 +432,61 @@ final class NativeClientTest extends TestCase
         $this->assertStringContainsString($fact, data_get($returned, 'artifacts.0.parts.0.data.text'));
         $this->assertSame($document->id, data_get($returned, 'artifacts.0.parts.0.data.sources.0.document_id'));
         $this->assertDatabaseEmpty('jobs');
+
+        $this->verifyReplyFollowUp($connection, $subject, $task, $document, $pactWorker, $queueWorker, $options);
+    }
+
+    private function verifyReplyFollowUp(Connection $connection, Subject $subject, Task $task, KnowledgeDocument $document,
+        Worker $pactWorker, QueueWorker $queueWorker, WorkerOptions $options): void
+    {
+        PactRoutes::register($this->app['router']);
+        [$endpoint, $headers] = $this->peerEndpoint($connection, $subject);
+        config(['reasoning.selective_validation' => true]);
+        $step = 'Verifica che la spia di alimentazione sia accesa.';
+        $guide = $document->replicate();
+        $guide->forceFill(['title' => 'Guida di avvio', 'source_path' => 'manuals/check.pdf',
+            'document_hash' => hash('sha256', $step), 'version_hash' => hash('sha256', $step)])->save();
+        $chunk = $guide->chunks()->create(['tenant_id' => $subject->tenant_id, 'project_key' => $subject->project_key,
+            'chunk_order' => 0, 'chunk_text' => $step, 'chunk_hash' => hash('sha256', $step)]);
+        $search = Mockery::mock(ChatRetrievalService::class)->makePartial();
+        $search->shouldReceive('retrieve')->twice()->withArgs(fn ($query, $project, $filters) =>
+            $project === $subject->project_key && $filters->projectKeys === [$subject->project_key]
+            && app(TenantContext::class)->current() === $subject->tenant_id)
+            ->andReturn(new SearchResult(collect([['chunk_id' => $chunk->id, 'chunk_text' => $step,
+                'document' => $guide->toArray()]]), collect(), collect()));
+        $this->app->instance(ChatRetrievalService::class, $search);
+        $ai = Mockery::mock(AiManager::class);
+        $ai->shouldReceive('chatWithHistory')->twice()->andReturnUsing(function ($system, $messages) use ($step) {
+            $this->assertStringContainsString($step, json_encode($messages, JSON_UNESCAPED_UNICODE));
+            $result = str_contains($system, 'Review the case')
+                ? ['source' => 1, 'kind' => 'procedure', 'quote' => $step, 'action' => $step]
+                : ['language' => 'it', 'operator_language' => 'it', 'draft' => 'Collega il dispositivo alla presa di rete. '.$step,
+                    'explanation' => 'La guida indica come controllare l’alimentazione.', 'findings' => [1, 2]];
+            return new AiResponse(json_encode($result), 'fixture', 'fixture-agent', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        $coordinator = ['endpoint' => 'https://master.test/pact/mcp', 'federation_id' => $connection->federation_id, 'member_id' => $connection->member_id];
+        $next = $this->postJson($endpoint, ['jsonrpc' => '2.0', 'id' => 'reply', 'method' => 'SendMessage', 'params' => ['message' => [
+            'role' => 'ROLE_USER', 'messageId' => 'reply', 'parts' => [['data' => ['message' => 'Cosa devo rispondere al cliente?', 'coordinator' => $coordinator]]],
+            'metadata' => [Pact::CORE_URI => $this->metadata('reply'), ResearchUpdates::URI => ['previous_task_id' => $task->id]],
+        ]]], $headers)->assertOk()->json('result.task.id');
+        $this->assertNotEmpty($next);
+        $this->assertTrue($pactWorker->workOnce());
+        $queueWorker->runNextJob('database', 'shared-agent', $options);
+        $run = AgentRun::query()->forTenant($subject->tenant_id)->latest('id')->firstOrFail();
+        $this->assertTrue($run->input_json['verified_research'] ?? false);
+        $queueWorker->runNextJob('database', DB::table('jobs')->sole()->queue, $options);
+        $this->assertSame('completed', $run->refresh()->status, json_encode([$run->error_code, $run->result_json['stop_reason'] ?? null]));
+        $this->travel(4)->seconds();
+        $this->assertTrue($pactWorker->workOnce());
+        $queueWorker->runNextJob('database', 'shared-agent', $options);
+        $returned = $this->rpc($connection, 'GetTask', ['id' => $next]);
+        $this->assertSame('TASK_STATE_COMPLETED', data_get($returned, 'status.state'));
+        $this->assertStringContainsString($step, data_get($returned, 'artifacts.0.parts.0.data.text'));
+        $this->assertStringContainsString('Risposta da inviare (it)', data_get($returned, 'artifacts.0.parts.0.data.text'));
+        $this->assertStringContainsString('Perché questa risposta (it)', data_get($returned, 'artifacts.0.parts.0.data.text'));
+        $this->assertSame([$document->id, $guide->id], array_column(data_get($returned, 'artifacts.0.parts.0.data.sources'), 'document_id'));
+        $this->assertDatabaseEmpty('jobs');
     }
 
     public function test_pact_peer_reads_each_result_and_can_submit_a_follow_up_while_work_is_pending(): void
@@ -441,16 +496,7 @@ final class NativeClientTest extends TestCase
         PactRoutes::register($this->app['router']);
         $subject = $this->subject();
         $connection = $this->connection($subject);
-        $client = OAuthClient::query()->create(['oauth_client_id' => (string) Str::uuid(),
-            'master_url' => $connection->remote_url, 'callback_url' => $connection->remote_url.'/callback']);
-        $oauth = Mockery::mock(ResourceServer::class);
-        $oauth->shouldReceive('validateAuthenticatedRequest')->andReturnUsing(fn (ServerRequestInterface $request) => $request
-            ->withAttribute('oauth_client_id', $client->oauth_client_id)->withAttribute('oauth_user_id', (string) $subject->id)
-            ->withAttribute('oauth_access_token_id', 'fixture-access-token'));
-        $this->app->instance(ResourceServer::class, $oauth);
-
-        $endpoint = '/'.trim((string) config('pact.prefix', 'pact'), '/').'/agents/'.$connection->member_id.'/a2a';
-        $headers = ['A2A-Version' => '1.0', 'A2A-Extensions' => Pact::CORE_URI];
+        [$endpoint, $headers] = $this->peerEndpoint($connection, $subject);
         $coordinator = ['endpoint' => 'https://master.test/pact/mcp', 'federation_id' => $connection->federation_id, 'member_id' => $connection->member_id];
         $task = $this->submit($connection, ['message' => 'Find the order and supporting documents.', 'coordinator' => $coordinator]);
         $handler = app(ChatHandler::class);
@@ -772,6 +818,21 @@ final class NativeClientTest extends TestCase
             'name' => $name, 'slug' => $name, 'http_method' => $method, 'url' => 'https://api.example.test/'.$name,
             'mode' => 'tool', 'status' => 'active', 'endpoint_type' => 'list', 'items_path' => 'data',
         ]);
+    }
+
+    private function peerEndpoint(Connection $connection, Subject $subject): array
+    {
+        $client = OAuthClient::query()->create(['oauth_client_id' => (string) Str::uuid(),
+            'master_url' => $connection->remote_url, 'callback_url' => $connection->remote_url.'/callback']);
+        $oauth = Mockery::mock(ResourceServer::class);
+        $oauth->shouldReceive('validateAuthenticatedRequest')->andReturnUsing(fn (ServerRequestInterface $request) => $request
+            ->withAttribute('oauth_client_id', $client->oauth_client_id)->withAttribute('oauth_user_id', (string) $subject->id)
+            ->withAttribute('oauth_access_token_id', 'fixture-access-token'));
+        $this->app->instance(ResourceServer::class, $oauth);
+
+        $endpoint = '/'.trim((string) config('pact.prefix', 'pact'), '/').'/agents/'.$connection->member_id.'/a2a';
+        $headers = ['A2A-Version' => '1.0', 'A2A-Extensions' => Pact::CORE_URI];
+        return [$endpoint, $headers];
     }
 
     private function subject(): Subject

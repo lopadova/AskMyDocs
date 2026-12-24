@@ -108,6 +108,9 @@ final readonly class ChatHandler implements AgentHandler
                         'pact_client_task_id' => $context->taskId,
                         'pact_client_invocation_id' => $context->invocationId,
                         'session_evidence' => $sessionEvidence,
+                        'verified_research' => $sessionEvidence && config('agent.verified_research.enabled', true)
+                            && config('reasoning.selective_validation') && isset($task->checkpoint['askmydocs_research_root'])
+                            && \App\Agent\VerifiedFollowUp::mode($text, null) === 'reply',
                         'concurrent_session' => $sessionEvidence && app(AgentSessionWorkers::class)->available(),
                     ], ['origin' => 'pact'])->run;
                 } finally {
@@ -164,6 +167,20 @@ final readonly class ChatHandler implements AgentHandler
 
                 return $this->question($context, $id, $text.' Rispondi con un oggetto che contiene il campo text.',
                     ['host_run' => $run->run_id, 'host_question' => $id]);
+            }
+
+            // The native PACT contract is plain text. Separate private operator notes
+            // from the customer-facing draft even for clients without the web card.
+            $blocks = data_get($response, 'grounding.verified_blocks', []);
+            if (data_get($response, 'grounding.route') === \App\Agent\VerifiedFollowUp::ROUTE
+                && is_array($blocks) && in_array(array_column($blocks, 'section'), [
+                    ['translation', 'draft', 'explanation'], ['draft', 'explanation'],
+                ], true) && implode("\n\n", array_column($blocks, 'text')) === $text) {
+                $labels = end($blocks)['language'] === 'it'
+                    ? ['translation' => 'Traduzione', 'draft' => 'Risposta da inviare', 'explanation' => 'Perché questa risposta']
+                    : ['translation' => 'Translation', 'draft' => 'Customer reply', 'explanation' => 'Why this reply'];
+                $text = implode("\n\n", array_map(static fn ($block) =>
+                    $labels[$block['section']].' ('.$block['language'].")\n".$block['text'], $blocks));
             }
 
             return AgentResult::completed(['text' => $text, 'sources' => array_values(array_filter($response['citations'] ?? [], 'is_array'))]);
