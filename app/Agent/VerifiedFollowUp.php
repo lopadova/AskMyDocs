@@ -54,7 +54,7 @@ final class VerifiedFollowUp
         if ($intent && array_diff($intent->targetIdentifiers(), $ids)) return null;
         // A customer-facing reply cannot mix correspondence or expose internal tool fields.
         if ($mode === 'reply' && (($grounding['route'] ?? '') === AgentProjectManual::ROUTE || (count(array_unique(array_column($claims, 'document_id'))) > 1 && ! $ids)
-            || array_filter($claims, static fn ($claim) => ! isset($claim['document_id']) || isset($claim['tool_execution_id'])))) return null;
+            || array_filter($claims, static fn ($claim) => ! isset($claim['document_id']) || isset($claim['tool_execution_id']) || ! empty($claim['example_only'])))) return null;
 
         return ['claims' => $claims, 'prior' => $prior->id, 'identifiers' => $ids];
     }

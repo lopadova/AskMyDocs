@@ -24,7 +24,7 @@ final class AnswerTemplate
         if (preg_match('/\b(?:confront\w*|paragon\w*|differenz[ae]|rispetto a|compar\w*|differences?|versus|vs)\b/iu', $question)) return 'comparison';
         if ($orderedList) return 'items';
         if (preg_match('/\b(?:perch[ée]|come mai|errore|anomalia|non funziona|why|troubleshoot|error|failed)\b/iu', $question)) return 'diagnosis';
-        if (preg_match('/\b(?:come (?:faccio|posso|si|devo|fare|configurare|creare|aprire|richiedere)|procedura|passaggi|istruzioni|how (?:to|do|can)|steps)\b/iu', $question)) return 'procedure';
+        if (preg_match('/\b(?:come (?:procedo|procedere|faccio|posso|si|devo|fare|configurare|creare|aprire|richiedere)|procedura|passaggi|istruzioni|how (?:to|do|can)|steps)\b/iu', $question)) return 'procedure';
         if (preg_match('/\b(?:ordin[ei]|spedizion[ei]|tracking|res[oi]|rimbors[oi]|orders?|shipments?|returns?|refunds?)\b/iu', $question)) return 'order';
         if (preg_match('/\b(?:ciascun[oa]|ognun[oa]|each|elenca|list them)\b/iu', $question)) return 'items';
         if (preg_match('/\b(?:a cosa serve|come funziona|cos[’\x27]è|spiegami|what is|how does|overview|describe)\b/iu', $question)) return 'overview';
@@ -47,6 +47,6 @@ final class AnswerTemplate
 
         return "\nAnswer layout ($kind), only for final prose. Adapt to the user's language and requested format. "
             .'Examples are structure only, never evidence. Omit placeholders and unsupported fields. Preserve required schemas and citation rules. '
-            .$shape.' If incomplete, name the precise gap. Never announce ongoing work in a final answer.';
+            .CorrespondenceScope::RULE.' '.$shape.' If incomplete, name the precise gap. Never announce ongoing work in a final answer.';
     }
 }

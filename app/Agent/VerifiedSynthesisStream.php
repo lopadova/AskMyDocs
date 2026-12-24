@@ -135,6 +135,16 @@ final class VerifiedSynthesisStream
                 }
                 $raw = '**'.$label.'** — '.$body;
             }
+            $examples = array_filter($selected, static fn ($claim) => ! empty($claim['example_only']));
+            if ($examples) {
+                if (! CorrespondenceScope::transferable($raw)) {
+                    $this->rejected = true;
+                    continue;
+                }
+                if (! preg_match('/\b(?:esempio|altro caso|caso simile|another case|example|similar case)\b/iu', $raw)) {
+                    $raw = (str_starts_with(reset($examples)['text'] ?? '', 'Esempio') ? 'Esempio da un altro caso — ' : 'Example from another case — ').$raw;
+                }
+            }
             $evidence = implode("\n", array_column($selected, 'text'));
             if (isset($this->claims[0]['item_name'])) $evidence = $label."\n".$evidence;
             $codes = array_merge([], ...array_values(array_column($selected, 'case_codes')));
