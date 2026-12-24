@@ -11,6 +11,8 @@ use App\Agent\Evidence\AgentEvidenceEnvelope;
 use App\Agent\VerifiedFollowUp;
 use App\Agent\VerifiedSynthesisStream;
 use App\Services\Chat\QuestionUnderstanding;
+use App\Ai\EmbeddingsResponse;
+use App\Services\Kb\EmbeddingCacheService;
 use PHPUnit\Framework\Attributes\TestWith;
 use App\Agent\AgentVerifiedResearch;
 use App\Ai\AiManager;
@@ -34,6 +36,11 @@ final class VerifiedFollowUpTest extends TestCase
 
     private function fixture(string $question = 'Cosa devo rispondere al cliente?'): array
     {
+        $embedding = \Mockery::mock(EmbeddingCacheService::class);
+        $embedding->shouldReceive('generate')->withArgs(fn (array $queries) => ! str_contains(implode(' ', $queries), 'QA1234'))
+            ->andReturn(new EmbeddingsResponse([[1.0, 0.0]], 'fake', 'test'));
+        $this->app->instance(EmbeddingCacheService::class, $embedding);
+        config(['kb.reranking.enabled' => false, 'kb.hybrid_search.enabled' => false]);
         Queue::fake();
         Http::preventStrayRequests();
         app(TenantContext::class)->set('acme');
@@ -109,8 +116,72 @@ final class VerifiedFollowUpTest extends TestCase
         $this->assertSame(['it', 'de', 'it'], array_column($blocks, 'language'));
         $this->assertSame(implode("\n\n", array_column($blocks, 'text')), $run->result_json['response']['answer']);
         $this->assertCount(1, $run->result_json['response']['citations']);
-        $this->assertSame(0, $run->toolExecutions()->count());
+        $this->assertSame(2, $run->toolExecutions()->where('tool_kind', 'knowledge')->where('status', 'completed')->count());
+        $this->assertSame(0, $run->toolExecutions()->where('tool_kind', '!=', 'knowledge')->count());
         Http::assertNothingSent();
+    }
+
+    #[TestWith(['procedure', false])]
+    #[TestWith(['precedent', false])]
+    #[TestWith(['precedent', true])]
+    #[TestWith(['forged', false])]
+    public function test_guidance_is_independently_bound_and_rechecked(string $kind, bool $revoke): void
+    {
+        [$run, , $customer] = $this->fixture();
+        $step = 'Bitte öffnen Sie das Portal und wählen Sie den richtigen Standort.';
+        $text = 'If the code is rejected: '.$step.' QA99887';
+        $doc = $customer->replicate();
+        $doc->forceFill(['title' => 'Instructions', 'source_path' => 'guide.txt', 'document_hash' => hash('sha256', $text),
+            'version_hash' => hash('sha256', $text)])->save();
+        $chunk = $doc->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'support', 'chunk_order' => 0,
+            'chunk_text' => $text, 'chunk_hash' => hash('sha256', $text)]);
+        $chunk->update(['embedding' => [1.0, 0.0]]);
+        $other = $doc->replicate();
+        $other->forceFill(['project_key' => 'foreign', 'source_path' => 'private.txt',
+            'document_hash' => hash('sha256', 'foreign')])->save();
+        $other->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'foreign', 'chunk_order' => 0,
+            'chunk_text' => 'PRIVATE OTHER PROJECT', 'chunk_hash' => hash('sha256', 'foreign'), 'embedding' => [1.0, 0.0]]);
+        $ai = \Mockery::mock(AiManager::class)->makePartial();
+        $ai->shouldReceive('chatWithHistory')->twice()->andReturnUsing(function ($system, $messages) use ($step, $kind, $doc, $revoke) {
+            $input = json_encode($messages, JSON_UNESCAPED_UNICODE);
+            $this->assertStringNotContainsString('QA99887', $input);
+            $this->assertStringNotContainsString('PRIVATE OTHER PROJECT', $input);
+            if ($kind === 'forged' && ! str_contains($system, 'Review the case')) {
+                $this->assertStringNotContainsString($step, $input);
+                return new AiResponse(json_encode(['draft' => 'Der Code wird nicht erkannt. Sie benötigen ein neues Etikett.',
+                    'language' => 'de', 'operator_language' => 'de', 'explanation' => 'Keine Anleitung verfügbar.']), 'fake', 'fake', finishReason: 'stop');
+            }
+            $this->assertStringContainsString($step, $input);
+            if (str_contains($system, 'Review the case')) {
+                if ($kind === 'forged') {
+                    return new AiResponse(json_encode(['kind' => 'procedure', 'source' => 1,
+                        'quote' => 'Unsupported resolution in an unrelated case.', 'action' => $step]), 'fake', 'fake', finishReason: 'stop');
+                }
+                return new AiResponse(json_encode(['kind' => $kind, 'source' => 1, 'quote' => $step, 'action' => $step]), 'fake', 'fake', finishReason: 'stop');
+            }
+            if ($revoke) $doc->chunks()->delete();
+            return new AiResponse(json_encode(['draft' => 'Der Code wird nicht erkannt. Sie benötigen ein neues Etikett. '.$step,
+                'language' => 'de', 'operator_language' => 'it', 'translation' => 'Il codice viene rifiutato. Serve una nuova etichetta. Scelga la sede corretta nel portale.',
+                'findings' => [1, 2, 3], 'explanation' => 'La procedura documentata consiglia di scegliere la sede.']), 'fake', 'fake', finishReason: 'stop');
+        });
+        $this->app->instance(AiManager::class, $ai);
+        app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
+        $response = $run->refresh()->result_json['response'] ?? [];
+        $this->assertSame($revoke ? 'partial' : 'completed', $run->status, (string) $run->error_code);
+        if ($kind === 'forged') {
+            $this->assertSame([$customer->id], array_column($response['citations'], 'document_id'));
+            $this->assertArrayNotHasKey('reply_guidance', $response['grounding']);
+            $this->assertStringNotContainsString($step, $response['answer']);
+        } elseif ($revoke) {
+            $this->assertStringNotContainsString($step, $response['answer']);
+            $this->assertSame([], $response['citations']);
+        } else {
+            $this->assertSame([$customer->id, $doc->id], array_column($response['citations'], 'document_id'));
+            $this->assertSame($kind, $response['grounding']['reply_guidance']['guidance']);
+            $this->assertSame($kind === 'precedent' ? 'Caso simile' : 'Procedura documentata', $response['citations'][1]['title']);
+            $this->assertCount(2, $response['grounding']['claims']);
+            $this->assertStringContainsString($step, $response['grounding']['verified_blocks'][1]['text']);
+        }
     }
 
     public function test_same_language_has_no_duplicate_and_invalid_translations_are_not_published(): void
