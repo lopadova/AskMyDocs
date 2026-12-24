@@ -227,6 +227,25 @@ final class ToolResultLineageTest extends TestCase
         $this->assertSame([], $link->capture($args, $args, $completed, ['api_tools' => $tools]));
     }
 
+    public function test_untyped_copy_of_the_same_order_cannot_hide_or_override_a_declared_variant(): void
+    {
+        $barcode = 8057807017696;
+        $line = ['sku' => 'S01', 'size' => 'S', 'IDArtCod' => $barcode, 'codes' => [['EAN13' => $barcode]]];
+        $order = ['reference' => 'DOC-01', 'items' => [$line]];
+        $list = $this->observation(10, ['rows' => [$order]]);
+        $list['presentation']['record_collections'] = [['role' => 'items', 'path' => 'items.*',
+            'fields' => ['reference' => 'sku', 'variant' => 'size']]];
+        $detail = $this->observation(11, ['rows' => [$order]]);
+        $completed = [['execution_id' => 11, 'status' => 'completed'], ['execution_id' => 10, 'status' => 'completed']];
+        $args = ['barcode' => (string) $barcode];
+        $link = new ToolResultLineage;
+        $capture = fn ($other) => $link->capture($args, $args, $completed, ['api_tools' => [$other, $list]]);
+        $this->assertSame([10], array_column($capture($detail), 'parent_execution_id'));
+        $this->assertSame([], $capture($this->observation(11, ['rows' => [[...$order, 'reference' => 'DOC-02']]])));
+        $this->assertSame([], $capture($this->observation(11, ['rows' => [[...$order, 'items' => [[...$line, 'size' => 'L']]]]])));
+        $this->assertSame([], $capture($this->observation(11, ['rows' => [[...$order, 'items' => [$line, $line]]]])));
+    }
+
     public function test_leading_zero_identifiers_are_not_conflated_with_numbers(): void
     {
         $e = $this->fixture('0007654321098765');

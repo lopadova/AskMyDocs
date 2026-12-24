@@ -172,12 +172,24 @@ final class ToolResultLineage
                 $parents[$source['execution_id']] ??= false;
             }
         }
-        $matches = [];
+        // A detail endpoint can repeat the entire row without the list endpoint's
+        // collection schema. Prefer the typed row only for an exact copy in the
+        // same freshness group. Never infer a schema from a matching barcode alone.
+        $observations = $typedRows = $matches = [];
         foreach ($parents as $execution => $live) {
             $parent = $this->observation($evidence, $execution);
             if ($parent === null || ! $this->intact($parent)) continue;
+            $entries = EvidenceProjector::records($parent);
+            $typed = in_array('items', array_column($parent['presentation']['record_collections'] ?? [], 'role'), true);
+            $observations[] = [$parent, $live, $entries, $typed];
+            if ($typed) {
+                foreach ($entries as $entry) $typedRows[(int) $live][] = $entry['record'];
+            }
+        }
+        foreach ($observations as [$parent, $live, $entries, $typed]) {
             $local = [];
-            foreach (EvidenceProjector::records($parent) as $entry) {
+            foreach ($entries as $entry) {
+                if (! $typed && in_array($entry['record'], $typedRows[(int) $live] ?? [], true)) continue;
                 $walk = function (array $record, string $prefix, int $depth = 0) use (&$walk, &$local, $parent, $entry, $identifier, $argumentPath, $live): void {
                     if ($depth > 12 || count($local) > 1) return;
                     foreach ($record as $field => $fieldValue) {
