@@ -156,7 +156,77 @@ final class QaCampaignTest extends TestCase
         $this->assertSame(1000000000, $campaign->fresh()->spent_nanos);
     }
 
-    public function test_unapproved_model_endpoint_and_streaming_fail_before_dispatch(): void
+    public function test_campaign_observes_real_sdk_deltas_and_final_charge_without_replaying_the_request(): void
+    {
+        $config = ['driver' => 'openrouter', 'name' => 'openrouter', 'key' => 'stub', 'url' => 'https://openrouter.ai/api/v1',
+            'models' => ['text' => ['default' => 'test/model']], 'max_tokens' => 100, 'timeout' => 30];
+        config(['ai.providers.openrouter' => $config]);
+        $sse = 'data: {"model":"test/model","choices":[{"index":0,"delta":{"content":"Hello"}}]}'."\n\n"
+            .'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"cost":0.0002,"prompt_tokens":12,"completion_tokens":8}}'."\n\ndata: [DONE]\n\n";
+        Http::fake(['openrouter.ai/*' => Http::response($sse, 200, ['Content-Type' => 'text/event-stream'])]);
+        $campaign = $this->campaign();
+        $provider = new \App\Ai\Providers\OpenRouterProvider($config);
+        $parts = [];
+        app(CampaignScope::class)->withinRun($this->runFixture($campaign), function () use ($provider, &$parts) {
+            $provider->chat('System', 'Question', ['model' => 'test/model', 'max_tokens' => 100,
+                'on_text_delta' => function (string $delta) use (&$parts) {
+                    $this->assertSame('pending', QaInferenceAttempt::sole()->status);
+                    $parts[] = $delta;
+                }]);
+        });
+        $this->assertSame(['Hello'], $parts);
+        $this->assertSame('active', $campaign->fresh()->status);
+        $this->assertSame(200000, $campaign->fresh()->spent_nanos);
+        Http::assertSentCount(1);
+    }
+
+    private function stream()
+    {
+        return Http::withOptions(['stream' => true])->post('https://openrouter.ai/api/v1/chat/completions',
+            ['model' => 'test/model', 'stream' => true, 'messages' => [['role' => 'user', 'content' => 'question']], 'max_tokens' => 100]);
+    }
+
+    public function test_streaming_reserves_before_first_byte_and_settles_once_on_done(): void
+    {
+        $head = ": ping\r\n\ndata: ".json_encode(['id' => 'test-id', 'model' => 'test/model',
+            'choices' => [['delta' => ['content' => 'private answer']]]])."\n\n";
+        $tail = 'data: '.json_encode(['usage' => ['cost' => .0002]])."\r\n\r\ndata: [DONE]\n\n";
+        Http::fake(['*' => Http::response($head.$tail, 200, ['Content-Type' => 'text/event-stream'])]);
+        $campaign = $this->campaign();
+        app(CampaignScope::class)->withinRun($this->runFixture($campaign), function () use ($head, $tail, $campaign) {
+            $body = $this->stream()->getBody();
+            $this->assertSame($head, $body->read(strlen($head)));
+            $this->assertSame('pending', QaInferenceAttempt::sole()->status);
+            $this->assertGreaterThan(0, $campaign->fresh()->reserved_nanos);
+            $text = '';
+            while (! $body->eof()) $text .= $body->read(1);
+            $this->assertSame($tail, $text);
+        });
+        Http::assertSent(fn ($request) => $request['stream'] && $request['stream_options']['include_usage']
+            && $request['provider']['max_price']['completion'] == 2 && $request['plugins'][0]['enabled'] === false);
+        $this->assertSame('active', $campaign->fresh()->status);
+        $this->assertSame(200000, $campaign->fresh()->spent_nanos);
+        $this->assertSame(0, $campaign->fresh()->reserved_nanos);
+        $this->assertSame('test-id', QaInferenceAttempt::sole()->generation_id);
+        $this->assertStringNotContainsString('private answer', QaInferenceAttempt::sole()->toJson());
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(["data: {\"usage\":{\"cost\":0}}\n"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["data: {\"error\":{}}\n\ndata: [DONE]\n"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["data: {\"model\":\"foreign\",\"usage\":{\"cost\":0}}\n\ndata: [DONE]\n"])]
+    #[\PHPUnit\Framework\Attributes\TestWith(["data: [DONE]\n"])]
+    public function test_uncertain_stream_cannot_release_the_reservation(string $tail): void
+    {
+        Http::fake(['*' => Http::response("data: {\"model\":\"test/model\"}\n\n".$tail)]);
+        $campaign = $this->campaign();
+        app(CampaignScope::class)->withinRun($this->runFixture($campaign), fn () => $this->stream()->getBody()->getContents());
+        $this->assertSame('stopped', $campaign->fresh()->status);
+        $this->assertGreaterThan(0, $campaign->fresh()->reserved_nanos);
+        $this->assertSame('unknown', QaInferenceAttempt::sole()->status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_unapproved_model_endpoint_and_unmetered_streaming_fail_before_dispatch(): void
     {
         foreach ([['model' => 'foreign/model', 'max_tokens' => 1], ['model' => 'test/model', 'max_tokens' => 1, 'stream' => true],
             ['model' => 'test/model'], ['model' => 'test/model', 'max_tokens' => 1, 'models' => ['foreign/model']],

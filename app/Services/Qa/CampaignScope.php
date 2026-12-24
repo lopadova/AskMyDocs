@@ -91,7 +91,15 @@ final class CampaignScope
             if (str_ends_with($model, ':online') || in_array($model, ['openrouter/auto', 'openrouter/free'], true)) {
                 $this->reject('qa_unsupported_inference_shape');
             }
-            if (($body['stream'] ?? false) || isset($body['models']) || isset($body['route']) || isset($body['plugins'])
+            $stream = ($body['stream'] ?? false) === true;
+            if ($stream) {
+                if ($path !== '/api/v1/chat/completions' || ($options['stream'] ?? false) !== true
+                    || ! empty($body['tools']) || (isset($body['stream_options']) && $body['stream_options'] !== ['include_usage' => true])) {
+                    $this->reject('qa_unsupported_inference_shape');
+                }
+                $body['stream_options'] = ['include_usage' => true];
+            }
+            if ((! $stream && ! empty($body['stream'])) || isset($body['models']) || isset($body['route']) || isset($body['plugins'])
                 || isset($body['preset']) || isset($body['transforms'])
                 || isset($body['audio']) || isset($body['image_config']) || isset($body['web_search_options'])
                 || array_diff($body['modalities'] ?? ['text'], ['text']) !== []
@@ -134,26 +142,33 @@ final class CampaignScope
             $started = hrtime(true);
             try {
                 return $handler($request, $options)->then(
-                    function (ResponseInterface $response) use ($attempt, $started): ResponseInterface {
-                        $durationMs = max(0, (int) ((hrtime(true) - $started) / 1_000_000));
-                        $data = json_decode((string) $response->getBody(), true);
-                        $cost = $data['usage']['cost'] ?? null;
-                        $costSource = 'provider_usage';
-                        $generation = is_string($data['id'] ?? null) && preg_match('~^[a-zA-Z0-9_.:-]{1,160}$~D', $data['id']) ? $data['id'] : null;
-                        if (! is_numeric($cost) && is_string($data['id'] ?? null) && $response->getStatusCode() === 200) {
-                            try {
-                                $lookup = Http::withToken(app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key'))->timeout(10)
-                                    ->get('https://openrouter.ai/api/v1/generation', ['id' => $data['id']]);
-                                $cost = $lookup->successful() ? $lookup->json('data.total_cost') : null;
-                                $costSource = 'provider_generation';
-                            } catch (\Throwable) { $cost = null; }
+                    function (ResponseInterface $response) use ($attempt, $started, $stream): ResponseInterface {
+                        $status = $response->getStatusCode();
+                        $settle = function (array $data) use ($attempt, $started, $status): void {
+                            $durationMs = max(0, (int) ((hrtime(true) - $started) / 1_000_000));
+                            $cost = $data['usage']['cost'] ?? null;
+                            $costSource = 'provider_usage';
+                            $generation = is_string($data['id'] ?? null) && preg_match('~^[a-zA-Z0-9_.:-]{1,160}$~D', $data['id']) ? $data['id'] : null;
+                            if (! is_numeric($cost) && $generation !== null && $status === 200) {
+                                try {
+                                    $lookup = Http::withToken(app(GlobalSettingsResolver::class)->value('ai.providers.openrouter.key'))->timeout(10)
+                                        ->get('https://openrouter.ai/api/v1/generation', ['id' => $generation]);
+                                    $cost = $lookup->successful() ? $lookup->json('data.total_cost') : null;
+                                    $costSource = 'provider_generation';
+                                } catch (\Throwable) { $cost = null; }
+                            }
+                            try { $nanos = CampaignManifest::nanos($cost); } catch (\DomainException) { $nanos = null; }
+                            $model = is_string($data['model'] ?? null) && strlen($data['model']) <= 160
+                                && preg_match('~^[a-zA-Z0-9_./:-]+$~D', $data['model']) ? $data['model'] : null;
+                            app(CampaignLedger::class)->finish($attempt, $nanos, $status, $model,
+                                $status < 200 || $status >= 300 || isset($data['error']) ? 'qa_inference_error' : null,
+                                $generation, $costSource, $durationMs);
+                        };
+                        if ($stream && $status === 200) {
+                            return $response->withBody((new CampaignStream($settle))->observe($response->getBody()));
                         }
-                        try { $nanos = CampaignManifest::nanos($cost); } catch (\DomainException) { $nanos = null; }
-                        $model = is_string($data['model'] ?? null) && strlen($data['model']) <= 160
-                            && preg_match('~^[a-zA-Z0-9_./:-]+$~D', $data['model']) ? $data['model'] : null;
-                        app(CampaignLedger::class)->finish($attempt, $nanos, $response->getStatusCode(), $model,
-                            $response->getStatusCode() < 200 || $response->getStatusCode() >= 300 || isset($data['error']) ? 'qa_inference_error' : null,
-                            $generation, $costSource, $durationMs);
+                        $data = json_decode((string) $response->getBody(), true);
+                        $settle(is_array($data) ? $data : []);
                         return $response;
                     },
                     function ($error) use ($attempt, $started) {
