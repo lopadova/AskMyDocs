@@ -122,6 +122,8 @@ final class VerifiedFollowUpTest extends TestCase
     }
 
     #[TestWith(['procedure', false])]
+    #[TestWith(['alternatives', false])]
+    #[TestWith(['alternatives', true])]
     #[TestWith(['precedent', false])]
     #[TestWith(['precedent', true])]
     #[TestWith(['forged', false])]
@@ -129,9 +131,10 @@ final class VerifiedFollowUpTest extends TestCase
     {
         [$run, , $customer] = $this->fixture();
         $step = 'Bitte öffnen Sie das Portal und wählen Sie den richtigen Standort.';
-        $text = 'If the code is rejected: '.$step.' QA99887';
+        $alternative = $kind === 'alternatives' ? ' Alternativ können Sie eine Abholung buchen.' : '';
+        $text = 'If the code is rejected: '.$step.$alternative.' QA99887';
         $doc = $customer->replicate();
-        $doc->forceFill(['title' => 'Instructions', 'source_path' => 'guide.txt', 'document_hash' => hash('sha256', $text),
+        $doc->forceFill(['title' => 'Instructions', 'source_path' => $alternative ? 'docs/connectors/imap/mail.md' : 'guide.txt', 'document_hash' => hash('sha256', $text),
             'version_hash' => hash('sha256', $text)])->save();
         $chunk = $doc->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'support', 'chunk_order' => 0,
             'chunk_text' => $text, 'chunk_hash' => hash('sha256', $text)]);
@@ -142,7 +145,7 @@ final class VerifiedFollowUpTest extends TestCase
         $other->chunks()->create(['tenant_id' => 'acme', 'project_key' => 'foreign', 'chunk_order' => 0,
             'chunk_text' => 'PRIVATE OTHER PROJECT', 'chunk_hash' => hash('sha256', 'foreign'), 'embedding' => [1.0, 0.0]]);
         $ai = \Mockery::mock(AiManager::class)->makePartial();
-        $ai->shouldReceive('chatWithHistory')->twice()->andReturnUsing(function ($system, $messages) use ($step, $kind, $doc, $revoke) {
+        $ai->shouldReceive('chatWithHistory')->twice()->andReturnUsing(function ($system, $messages) use ($step, $kind, $doc, $revoke, $alternative) {
             $input = json_encode($messages, JSON_UNESCAPED_UNICODE);
             $this->assertStringNotContainsString('QA99887', $input);
             $this->assertStringNotContainsString('PRIVATE OTHER PROJECT', $input);
@@ -153,6 +156,13 @@ final class VerifiedFollowUpTest extends TestCase
             }
             $this->assertStringContainsString($step, $input);
             if (str_contains($system, 'Review the case')) {
+                if ($alternative) {
+                    $this->assertStringContainsString('explicit fallback', $system);
+                    return new AiResponse(json_encode(['steps' => [
+                        ['source' => 1, 'kind' => 'procedure', 'quote' => $step, 'action' => $step],
+                        ['source' => 1, 'kind' => 'procedure', 'quote' => trim($alternative), 'action' => trim($alternative)],
+                    ]]), 'fake', 'fake', finishReason: 'stop');
+                }
                 if ($kind === 'forged') {
                     return new AiResponse(json_encode(['kind' => 'procedure', 'source' => 1,
                         'quote' => 'Unsupported resolution in an unrelated case.', 'action' => $step]), 'fake', 'fake', finishReason: 'stop');
@@ -160,9 +170,9 @@ final class VerifiedFollowUpTest extends TestCase
                 return new AiResponse(json_encode(['kind' => $kind, 'source' => 1, 'quote' => $step, 'action' => $step]), 'fake', 'fake', finishReason: 'stop');
             }
             if ($revoke) $doc->chunks()->delete();
-            return new AiResponse(json_encode(['draft' => 'Der Code wird nicht erkannt. Sie benötigen ein neues Etikett. '.$step,
-                'language' => 'de', 'operator_language' => 'it', 'translation' => 'Il codice viene rifiutato. Serve una nuova etichetta. Scelga la sede corretta nel portale.',
-                'findings' => [1, 2, 3], 'explanation' => 'La procedura documentata consiglia di scegliere la sede.']), 'fake', 'fake', finishReason: 'stop');
+            return new AiResponse(json_encode(['draft' => 'Der Code wird nicht erkannt. Sie benötigen ein neues Etikett. '.$step.$alternative,
+                'language' => 'de', 'operator_language' => 'it', 'translation' => 'Il codice viene rifiutato. Serve una nuova etichetta. Scelga la sede corretta nel portale.'.($alternative ? ' In alternativa, può prenotare il ritiro.' : ''),
+                'findings' => $alternative ? [1, 2, 3, 4] : [1, 2, 3], 'explanation' => 'La procedura documentata consiglia di scegliere la sede.']), 'fake', 'fake', finishReason: 'stop');
         });
         $this->app->instance(AiManager::class, $ai);
         app(AgentRunDeadline::class)->within($run, now(), 90, fn () => app(AgentRunHandler::class)->handle($run));
@@ -177,8 +187,14 @@ final class VerifiedFollowUpTest extends TestCase
             $this->assertSame([], $response['citations']);
         } else {
             $this->assertSame([$customer->id, $doc->id], array_column($response['citations'], 'document_id'));
+            if ($alternative) {
+                $this->assertStringContainsString('Abholung', $response['grounding']['verified_blocks'][1]['text']);
+                $this->assertStringContainsString('ritiro', $response['grounding']['verified_blocks'][0]['text']);
+                $this->assertCount(2, $response['grounding']['reply_guidance_steps']);
+                $kind = 'precedent';
+            }
             $this->assertSame($kind, $response['grounding']['reply_guidance']['guidance']);
-            $this->assertSame($kind === 'precedent' ? 'Caso simile' : 'Procedura documentata', $response['citations'][1]['title']);
+            $this->assertSame($kind === 'precedent' ? 'Esempio di assistenza' : 'Procedura documentata', $response['citations'][1]['title']);
             $this->assertCount(2, $response['grounding']['claims']);
             $this->assertStringContainsString($step, $response['grounding']['verified_blocks'][1]['text']);
         }
@@ -191,6 +207,8 @@ final class VerifiedFollowUpTest extends TestCase
         $parse = fn ($data) => CustomerReply::blocks(json_encode($data), $stream, true, fn ($s) => $s);
         $reply = ['language' => 'de', 'operator_language' => 'de', 'draft' => 'Ihr Code fehlt.', 'explanation' => 'Der Code fehlt.'];
         $this->assertSame(['draft', 'explanation'], array_column($parse($reply), 'section'));
+        $this->assertSame([], CustomerReply::blocks(json_encode($reply), $stream, true, fn ($s) => $s,
+            ['Ihr Code fehlt.', 'Alternativ können Sie eine Abholung buchen.']));
         $reply['operator_language'] = 'it';
         $this->assertSame([], $parse($reply));
         $this->assertSame([], $parse($reply + ['translation' => 'Il codice arriva in 24 ore.']));

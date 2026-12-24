@@ -18,7 +18,7 @@ final class CustomerReply
             .'No internal reasoning, new facts, sensitive data or unsupported advice. If insufficient, return {}.';
     }
 
-    public static function blocks(string $json, VerifiedSynthesisStream $stream, bool $singleDocument, \Closure $mask, ?string $action = null): array
+    public static function blocks(string $json, VerifiedSynthesisStream $stream, bool $singleDocument, \Closure $mask, array $actions = []): array
     {
         $data = json_decode($json, true, 8);
         if (! is_array($data)) return [];
@@ -35,7 +35,9 @@ final class CustomerReply
             $data[$field] = $value;
         }
         $draft = $data['draft'];
-        if ($action !== null && ! str_contains($draft, $action)) return [];
+        foreach ($actions as $action) {
+            if (! str_contains($draft, $action)) return [];
+        }
         if (! $singleDocument) {
             $refs = $data['findings'] ?? null;
             if (! is_array($refs) || ! array_is_list($refs) || ! $refs || array_filter($refs, fn ($n) => ! is_int($n) || $n < 1)) return [];
